@@ -26,12 +26,8 @@
 <p id="msg" class="err"></p>
 <script>
 const h = new URLSearchParams(location.hash.slice(1));
-const key = new URLSearchParams(location.search).get("key");
 if (h.get("error")) document.getElementById("msg").textContent = "Google: " + h.get("error");
-document.getElementById("go").onclick = () => {
-  if (!key) { document.getElementById("msg").textContent = "Відкрийте сторінку за посиланням із ключем, яке вам надіслали."; return; }
-  location.href = "/api/oauth/start?key=" + encodeURIComponent(key);
-};
+document.getElementById("go").onclick = () => { location.href = "/api/oauth/start"; };
 let picker;
 async function setup() {
   const r = await fetch("/api/drive/picker");
