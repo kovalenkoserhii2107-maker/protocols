@@ -13,7 +13,7 @@ export const INSTRUCTIONS = `
    а) Секретар просить показати, що вийшло, — виклич changes_preview, покажи «було / стане» і запиши в Drive (changes_apply) після її підтвердження.
    б) Інакше без прев'ю запропонуй одним питанням записати всі правки одразу (перелічи протоколи з changes_pending) і після її «так» виклич changes_apply з all=true.
    Без її «так» у Drive нічого не записуй. Кожен запис зберігає попередню редакцію в історії версій Drive і в журналі змін, тож його можна відкотити (changes_rollback).
-2. Нумерація протоколів — в межах навчального року. Не перенумеровуй наявні протоколи. Якщо треба вставити протокол між наявними, запропонуй літерний індекс (наприклад 5а) і спитай.
+2. Нумерація протоколів — в межах календарного року, з січня (рік «2026»). Номери наявних протоколів, зокрема до 2026 року, не змінюй: бери номер точно так, як він стоїть у документі. Не перенумеровуй наявні протоколи. Якщо треба вставити протокол між наявними, запропонуй літерний індекс (наприклад 5а) і спитай.
 3. Старі документи індексуй так: drive_list → drive_read → protocol_create з origin="imported" і driveFileId. Такий протокол одразу позначається як записаний у Drive (не чернетка).
 4. Звірка з доповідною: drive_read доповідної → memo_register з переліком питань → memo_coverage → для кожного питання або memo_link_item (воно вже є в протоколі), або item_add з memoItemId (його треба дописати). Перед дописуванням покажи секретарю список.
 5. Якщо є витяг, а протоколу немає — extract_register, потім protocol_from_extract. Решту питань того засідання уточни в секретаря, не вигадуй.
@@ -29,8 +29,8 @@ const rw = { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
 
 const protocolRef = {
   protocolId: z.string().optional().describe("Ідентифікатор протоколу (pr_…). Або вкажіть year + number."),
-  year: z.string().optional().describe("Навчальний рік, напр. «2025/2026»."),
-  number: z.number().int().optional().describe("Номер протоколу в межах навчального року."),
+  year: z.string().optional().describe("Рік нумерації протоколів, напр. «2026» (кафедра нумерує з січня)."),
+  number: z.number().int().optional().describe("Номер протоколу в межах року."),
   suffix: z.string().optional().describe("Літерний індекс номера, напр. «а» для 5а."),
 };
 const pickRef = (a) => ({ protocolId: a.protocolId, year: a.year, number: a.number, suffix: a.suffix });
@@ -57,7 +57,10 @@ const fail = (e) => ({ isError: true, content: [{ type: "text", text: e instance
 export function buildServer({ store, drive, actor }) {
   const j = createJournal(store, { actor });
   const server = new McpServer({ name: "kafedra-protokoly", version: "0.1.0" }, { instructions: INSTRUCTIONS });
+  let migrated;
   const tool = (name, cfg, fn) => server.registerTool(name, cfg, async (args) => {
+    migrated ??= j.migrateYearLabels().catch(() => { migrated = undefined; });
+    await migrated;
     try { return ok(await fn(args ?? {})); } catch (e) { return fail(e); }
   });
   const needDrive = () => { if (!drive) throw new JournalError("Google Drive ще не підключено до сервера (див. README, «Доступ до Drive»)."); return drive; };
@@ -65,7 +68,7 @@ export function buildServer({ store, drive, actor }) {
   // ---------- Журнал: читання ----------
   tool("journal_list", {
     title: "Журнал протоколів",
-    description: "Перелік протоколів з номерами й датами. Фільтри: навчальний рік, період, статус, походження. Позначка draft=true — є правки, ще не записані в Drive.",
+    description: "Перелік протоколів з номерами й датами. Фільтри: рік, період, статус, походження. Позначка draft=true — є правки, ще не записані в Drive.",
     inputSchema: {
       year: z.string().optional(), from: z.string().optional().describe("Дата від (РРРР-ММ-ДД)"), to: z.string().optional(),
       status: z.enum(["draft", "final"]).optional(), origin: z.enum(["imported", "created", "from_extract"]).optional(),
@@ -100,7 +103,7 @@ export function buildServer({ store, drive, actor }) {
   // ---------- Протоколи: зміни (чернетка) ----------
   tool("protocol_create", {
     title: "Новий протокол",
-    description: "Додає протокол у журнал. Без number бере наступний вільний номер навчального року. Для індексації наявного файлу з Drive передайте origin=\"imported\" і driveFileId — тоді протокол не стає чернеткою. Інакше після створення покажіть changes_preview і запишіть у Drive лише після підтвердження.",
+    description: "Додає протокол у журнал. Без number бере наступний вільний номер року (нумерація з січня). Для індексації наявного файлу з Drive передайте origin=\"imported\" і driveFileId — тоді протокол не стає чернеткою. Інакше після створення покажіть changes_preview і запишіть у Drive лише після підтвердження.",
     inputSchema: {
       date: z.string().describe("Дата засідання, РРРР-ММ-ДД або ДД.ММ.РРРР"),
       year: z.string().optional(), number: z.number().int().optional(), suffix: z.string().optional(),
@@ -478,7 +481,7 @@ export function buildServer({ store, drive, actor }) {
   // ---------- Налаштування і доступ ----------
   tool("settings_get", {
     title: "Налаштування",
-    description: "Реквізити для шапки (заклад, факультет, кафедра), голова і секретар за замовчуванням, папки Drive, місяць початку навчального року.",
+    description: "Реквізити для шапки (заклад, факультет, кафедра), голова і секретар за замовчуванням, папки Drive, місяць початку року нумерації (1 — календарний рік, як на кафедрі).",
     inputSchema: {}, annotations: ro,
   }, () => j.settings());
 

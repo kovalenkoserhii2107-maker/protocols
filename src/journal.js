@@ -39,7 +39,7 @@ const DEFAULT_SETTINGS = {
   meetingTitle: "засідання кафедри",
   chair: "",
   secretary: "",
-  yearStartMonth: 9, // навчальний рік з вересня; 8 — якщо серпневе засідання вже належить новому року
+  yearStartMonth: 1, // кафедра нумерує протоколи за календарним роком, з січня (рік «2026»); 9 — навчальний рік «2025/2026»
   driveFolderId: "", // коренева папка Татьяни
   folders: { protocols: "", extracts: "", memos: "", incoming: "" }, // підпапки за видами документів
 };
@@ -69,6 +69,7 @@ export const uaDate = (iso) => (iso ? iso.split("-").reverse().join(".") : "");
 
 export function academicYearOf(iso, startMonth = 9) {
   const [y, m] = iso.split("-").map(Number);
+  if (startMonth === 1) return String(y); // календарний рік: «2026»
   return m >= startMonth ? `${y}/${y + 1}` : `${y - 1}/${y}`;
 }
 
@@ -126,7 +127,19 @@ export function createJournal(baseStore, { actor = "mcp" } = {}) {
   }
 
   async function settings(s = store) {
-    return { ...DEFAULT_SETTINGS, ...((await s.get(COL.settings, "main")) || {}) };
+    return { ...DEFAULT_SETTINGS, ...(await storedSettings(s)) };
+  }
+
+  // Збережені налаштування без значень за замовчуванням. До версії 2 сюди потрапляли й типові
+  // значення, зокрема yearStartMonth: 9 (навчальний рік). Кафедра нумерує за календарним роком,
+  // тому старе типове значення відкидаємо; явно змінене після версії 2 зберігається.
+  async function storedSettings(s = store) {
+    const raw = (await s.get(COL.settings, "main")) || {};
+    if ((raw.settingsVersion || 1) < 2) {
+      const { yearStartMonth, ...rest } = raw;
+      return rest;
+    }
+    return raw;
   }
 
   async function audit(s, tool, entity, entityId, summary, before, after) {
@@ -213,11 +226,40 @@ export function createJournal(baseStore, { actor = "mcp" } = {}) {
       });
     },
 
+    // Одноразово: записи, яким за старим типовим значенням дали мітку навчального року
+    // («2025/2026»), отримують календарний рік за датою протоколу. Змінюється лише мітка року
+    // в індексі журналу: номер протоколу, документ у Drive і стан чернетки не чіпаємо.
+    // Якщо в календарному році вже є такий самий номер, запис лишаємо як є і повертаємо його.
+    async migrateYearLabels() {
+      return baseStore.transaction(async (s) => {
+        const stored = (await s.get(COL.settings, "main")) || {};
+        const st = await settings(s);
+        if (st.yearStartMonth !== 1 || (stored.yearLabelsVersion || 1) >= 2) return { changed: [], skipped: [] };
+        const all = await s.list(COL.protocols);
+        const taken = new Set(all.filter((p) => !String(p.year).includes("/")).map((p) => `${p.year}|${p.number}|${p.suffix || ""}`));
+        const changed = [], skipped = [];
+        for (const p of all) {
+          if (!String(p.year).includes("/") || !p.date) continue;
+          const year = p.date.slice(0, 4), k = `${year}|${p.number}|${p.suffix || ""}`;
+          if (taken.has(k)) { skipped.push(p.id); continue; }
+          taken.add(k);
+          const after = { ...p, year };
+          if (after.applied && after.applied.year === p.year) after.applied = { ...after.applied, year };
+          await s.put(COL.protocols, p.id, after);
+          changed.push(p.id);
+        }
+        await s.put(COL.settings, "main", { ...stored, yearLabelsVersion: 2 });
+        if (changed.length || skipped.length) await audit(s, "migrate_year_labels", "settings", "main",
+          `Мітки року переведено на календарний рік: ${changed.length}; лишено як є через збіг номера: ${skipped.length}`, null, { changed, skipped });
+        return { changed, skipped };
+      });
+    },
+
     async updateSettings(patch) {
       return store.transaction(async (s) => {
         const before = await settings(s);
         const after = { ...before, ...patch };
-        await s.put(COL.settings, "main", after);
+        await s.put(COL.settings, "main", { ...(await storedSettings(s)), ...patch, settingsVersion: 2 });
         await audit(s, "settings_update", "settings", "main", "Змінено налаштування", before, after);
         return after;
       });

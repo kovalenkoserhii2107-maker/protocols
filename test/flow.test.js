@@ -47,7 +47,7 @@ test("журнал: створення, нумерація, перенесенн
   const p2 = await call("protocol_create", { date: "15.10.2025", items: [{ title: "Атестація аспірантів" }] });
   assert.equal(p1.label, "№ 1 від 03.09.2025");
   assert.equal(p2.label, "№ 2 від 15.10.2025");
-  assert.equal(p1.year, "2025/2026");
+  assert.equal(p1.year, "2025"); // календарний рік за замовчуванням
 
   const dup = await call("protocol_create", { date: "2025-10-20", number: 2 });
   assert.match(dup.error, /вже є протокол № 2/);
@@ -62,7 +62,7 @@ test("журнал: створення, нумерація, перенесенн
   // Перенесення питання «Різне» з № 1 до № 2.
   const full1 = await call("protocol_get", { protocolId: p1.protocolId });
   const riznе = full1.items.find((x) => x.title === "Різне");
-  await call("items_move", { from: { protocolId: p1.protocolId }, itemIds: [riznе.id], to: { year: "2025/2026", number: 2 } });
+  await call("items_move", { from: { protocolId: p1.protocolId }, itemIds: [riznе.id], to: { year: "2025", number: 2 } });
   const full2 = await call("protocol_get", { protocolId: p2.protocolId });
   assert.deepEqual(full2.items.map((x) => x.title), ["Атестація аспірантів", "Різне"]);
 
@@ -96,8 +96,8 @@ test("доповідна, витяг без протоколу, перевірк
   await call("protocol_create", { date: "2024-11-10", number: 3 });
 
   const memo = await call("memo_register", { title: "Доповідна до ректора", items: [
-    { text: "Обговорення результатів сесії", year: "2024/2025", expectedProtocolNumber: 1 },
-    { text: "Розподіл обов'язків", year: "2024/2025", expectedProtocolNumber: 1 },
+    { text: "Обговорення результатів сесії", year: "2024", expectedProtocolNumber: 1 },
+    { text: "Розподіл обов'язків", year: "2024", expectedProtocolNumber: 1 },
   ] });
   const cov = await call("memo_coverage", { memoId: memo.memoId });
   assert.equal(cov[0].items[0].candidates[0].protocol, "№ 1 від 02.09.2024");
@@ -109,7 +109,7 @@ test("доповідна, витяг без протоколу, перевірк
 
   const ex = await call("extract_register", { protocolNumber: 2, date: "2024-10-01", item: { title: "Розподіл навчального навантаження", decided: "Затвердити розподіл." } });
   assert.equal(ex.hasProtocol, false);
-  const problems = await call("journal_check", { year: "2024/2025" });
+  const problems = await call("journal_check", { year: "2024" });
   assert.ok(problems.some((x) => x.kind === "extract_without_protocol"));
   assert.ok(problems.some((x) => x.kind === "gap"));
   const fromEx = await call("protocol_from_extract", { extractId: ex.extractId });
@@ -159,4 +159,42 @@ test("довідник людей і профіль стилю потрапля�
   await call("changes_apply", { protocolId: p.protocolId, confirmed: true });
   const text = (await drive.readText(full.driveFileId ?? (await call("protocol_get", { protocolId: p.protocolId })).driveFileId)).text;
   assert.match(text, /Завідувач кафедри ________ Петренко О\. І\./);
+});
+
+test("рік нумерації: календарний за замовчуванням, навчальний за налаштуванням", async () => {
+  const { academicYearOf } = await import("../src/journal.js");
+  assert.equal(academicYearOf("2026-01-06", 1), "2026");
+  assert.equal(academicYearOf("2025-12-30", 1), "2025");
+  assert.equal(academicYearOf("2025-09-03", 9), "2025/2026");
+  assert.equal(academicYearOf("2026-01-06", 9), "2025/2026");
+});
+
+test("старі налаштування з навчальним роком переходять на календарний", async () => {
+  const { createJournal } = await import("../src/journal.js");
+  const { createMemoryStore } = await import("../src/store/memory.js");
+  const store = createMemoryStore();
+  await store.put("settings", "main", { department: "Кафедра", yearStartMonth: 9 });
+  const j = createJournal(store, { actor: "test" });
+  const p = await j.create({ date: "2026-01-13", items: [] });
+  assert.equal((p.protocol || p).year, "2026");
+});
+
+test("мітки навчального року переходять на календарний, номери не змінюються", async () => {
+  const { createJournal } = await import("../src/journal.js");
+  const { createMemoryStore } = await import("../src/store/memory.js");
+  const store = createMemoryStore();
+  await store.put("settings", "main", { yearStartMonth: 9 });
+  await store.put("protocols", "a", { id: "a", year: "2025/2026", number: 1, suffix: "", date: "2026-01-06", items: [], dirty: true, pendingSince: "x" });
+  await store.put("protocols", "b", { id: "b", year: "2025/2026", number: 7, suffix: "", date: "2026-03-17", items: [], dirty: false, applied: { year: "2025/2026", number: 7 } });
+  await store.put("protocols", "c", { id: "c", year: "2025", number: 12, suffix: "", date: "2025-08-16", items: [], dirty: false });
+  await store.put("protocols", "d", { id: "d", year: "2024/2025", number: 12, suffix: "", date: "2025-02-01", items: [], dirty: false });
+  const j = createJournal(store, { actor: "test" });
+  const r = await j.migrateYearLabels();
+  assert.deepEqual(r.changed.sort(), ["a", "b"]);
+  assert.deepEqual(r.skipped, ["d"]);
+  const a = await store.get("protocols", "a"), b = await store.get("protocols", "b"), d = await store.get("protocols", "d");
+  assert.equal(a.year, "2026"); assert.equal(a.number, 1); assert.equal(a.dirty, true); assert.equal(a.pendingSince, "x");
+  assert.equal(b.year, "2026"); assert.equal(b.applied.year, "2026"); assert.equal(b.dirty, false);
+  assert.equal(d.year, "2024/2025");
+  assert.deepEqual(await j.migrateYearLabels(), { changed: [], skipped: [] });
 });
