@@ -4,7 +4,6 @@
 import { timingSafeEqual, createHash } from "node:crypto";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { buildServer } from "./tools.js";
-import { bearerActor } from "./oauth.js";
 
 // MCP_TOKENS="Тетяна:довгий-ключ,Сергій:інший-ключ"
 export function parseTokens(spec = "") {
@@ -32,24 +31,12 @@ async function whoIsStored(store, given) {
   return rec && rec.active ? rec.name : null;
 }
 
-// /mcp — OAuth (токен у заголовку Authorization, не в адресі); /mcp/<ключ> — старий спосіб, поки не вимкнено.
-export function createMcpHandler({ store, drive, tokens, allowed = () => true, resourceMetadata, legacyKeys = true }) {
+export function createMcpHandler({ store, drive, tokens }) {
   return async function handle(req, res) {
     const m = (req.path || new URL(req.url, "http://x").pathname).match(/\/mcp\/([^/]+)\/?$/);
-    let actor;
-    if (m && m[1] !== "") {
-      const given = decodeURIComponent(m[1]);
-      actor = whoIs(tokens, given) || (legacyKeys && await whoIsStored(store, given));
-      if (!actor) { res.statusCode = 404; return res.end("Not found"); }
-    } else {
-      actor = await bearerActor(store, req.headers?.authorization, allowed);
-      if (!actor) {
-        res.statusCode = 401;
-        if (resourceMetadata) res.setHeader("WWW-Authenticate", `Bearer resource_metadata="${resourceMetadata(req)}"`);
-        res.setHeader("Content-Type", "application/json");
-        return res.end(JSON.stringify({ error: "invalid_token", error_description: "Sign in through the connector" }));
-      }
-    }
+    const given = m && decodeURIComponent(m[1]);
+    const actor = m && (whoIs(tokens, given) || await whoIsStored(store, given));
+    if (!actor) { res.statusCode = 404; return res.end("Not found"); }
     if (req.method !== "POST") {
       res.statusCode = 405; res.setHeader("Allow", "POST");
       return res.end(JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed" }, id: null }));

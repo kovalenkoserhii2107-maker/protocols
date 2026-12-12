@@ -24,7 +24,12 @@
   <p class="muted">Якщо вибір у Google не відкривається, завантажте протоколи з телефону чи комп'ютера. Журнал покладе копії у свою папку на вашому Диску («Наявні документи»), оригінали не змінюються.</p>
   <p><input type="file" id="upload" multiple accept=".docx,.doc,.odt,.rtf,.pdf,.txt"> <span id="up" class="muted"></span></p>
   <p class="muted">Якщо Google пише «Не вдалося увійти в обліковий запис Google»: відкрийте цю сторінку в Chrome на комп'ютері (не з поштового застосунку і не в режимі інкогніто), де ви увійшли в Google саме цим акаунтом. Якщо в браузері кілька акаунтів Google, найкраще залишити лише свій або відкрити окремий профіль Chrome. Папку для нових документів можна створити кнопкою «Створити папку автоматично» навіть на телефоні.</p>
-  <p><b>Крок 3.</b> Підключіть журнал у Claude: Налаштування → Конектори → Додати власний конектор. Назва «Журнал протоколів», URL <code>https://protocols-murex.vercel.app/mcp</code>, поля OAuth залиште порожніми. Натисніть «Підключити» і увійдіть тим самим акаунтом Google. Ключів копіювати не потрібно.</p>
+  <p><b>Крок 3.</b> Отримайте свою адресу журналу для Claude. Її бачите лише ви, нікому її не пересилайте.</p>
+  <button id="mcp">Отримати адресу для Claude</button>
+  <div id="mcp-box" hidden>
+    <p><input id="mcp-url" readonly style="width:100%;font:14px monospace;padding:8px"> <button id="mcp-copy">Скопіювати</button></p>
+    <p class="muted">У Claude: Налаштування → Конектори → Додати власний конектор. Назва: «Журнал протоколів», URL: вставте цю адресу, поля OAuth залиште порожніми. Потім у новому чаті ввімкніть цей конектор. Нова адреса скасовує попередню.</p>
+  </div>
   <p class="muted">Далі все робиться в чаті з Claude: «Проіндексуй протоколи з Диска».</p>
 </div>
 <p id="msg" class="err"></p>
@@ -64,6 +69,26 @@ if (h.get("step") === "pick") {
   setup().catch((e) => document.getElementById("msg").textContent = e.message);
   document.getElementById("pick-folder").onclick = () => open("folder");
   document.getElementById("pick-files").onclick = () => open("files");
+  document.getElementById("mcp").onclick = async () => {
+    const r = await fetch("/api/mcp-address", { method: "POST" });
+    const out = await r.json().catch(() => ({}));
+    if (!r.ok) { document.getElementById("msg").textContent = out.error || "Не вдалося, увійдіть через Google ще раз."; return; }
+    document.getElementById("mcp-url").value = out.url; document.getElementById("mcp-box").hidden = false;
+  };
+  document.getElementById("mcp-copy").onclick = async () => {
+    const i = document.getElementById("mcp-url"); i.select();
+    try { await navigator.clipboard.writeText(i.value); document.getElementById("mcp-copy").textContent = "Скопійовано"; } catch { document.execCommand("copy"); }
+  };
+  document.getElementById("upload").onchange = async (ev) => {
+    const files = [...ev.target.files]; const out = document.getElementById("up"); let ok = 0; const bad = [];
+    for (const [i, f] of files.entries()) {
+      out.textContent = `завантажую ${i + 1} з ${files.length}…`;
+      const r = await fetch("/api/drive/upload", { method: "POST", headers: { "Content-Type": f.type || "application/octet-stream", "X-File-Name": encodeURIComponent(f.name) }, body: f });
+      if (r.ok) ok++; else { const e = await r.json().catch(() => ({})); bad.push(f.name + (e.error ? " (" + e.error + ")" : "")); if (r.status === 401) break; }
+    }
+    out.textContent = `✓ завантажено ${ok} з ${files.length}` + (bad.length ? ". Не вдалося: " + bad.join("; ") : "");
+    ev.target.value = "";
+  };
   document.getElementById("make-folder").onclick = async () => {
     const r = await fetch("/api/drive/folder", { method: "POST" });
     const out = await r.json().catch(() => ({}));
