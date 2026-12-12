@@ -4,6 +4,8 @@ import { z } from "zod";
 import { createJournal, JournalError, protocolLabel, uaDate } from "./journal.js";
 import { protocolDocx, extractDocx, fileName } from "./docgen.js";
 import { protocolText, lineDiff } from "./preview.js";
+import { loadDocx, paragraphs, editDocx, DocxEditError } from "./docxedit.js";
+import { MIME } from "./drive.js";
 
 export const INSTRUCTIONS = `
 Ти ведеш журнал протоколів засідань кафедри для секретаря кафедри. Документи (протоколи, витяги, доповідні) лежать у Google Drive — це джерело правди. Сервер зберігає індекс: номер, дату, навчальний рік, порядок денний і посилання на файл.
@@ -13,6 +15,7 @@ export const INSTRUCTIONS = `
    а) Секретар просить показати, що вийшло, — виклич changes_preview, покажи «було / стане» і запиши в Drive (changes_apply) після її підтвердження.
    б) Інакше без прев'ю запропонуй одним питанням записати всі правки одразу (перелічи протоколи з changes_pending) і після її «так» виклич changes_apply з all=true.
    Без її «так» у Drive нічого не записуй. Кожен запис зберігає попередню редакцію в історії версій Drive і в журналі змін, тож його можна відкотити (changes_rollback).
+   Імпортовані протоколи (origin=imported) — підписані документи: changes_apply їх не перезаписує. Нові питання дописуй точково: doc_paragraphs → doc_edit (mode=preview, показати секретарю) → після «так» doc_edit (mode=write). Оформлення нового питання бери з наявного питання того самого протоколу (like), нумерацію сусідніх пунктів виправляй через replaceIn.
 2. Нумерація протоколів — в межах календарного року, з січня (рік «2026»). Номери наявних протоколів, зокрема до 2026 року, не змінюй: бери номер точно так, як він стоїть у документі. Не перенумеровуй наявні протоколи. Якщо треба вставити протокол між наявними, запропонуй літерний індекс (наприклад 5а) і спитай.
 3. Старі документи індексуй так: drive_list → drive_read → protocol_create з origin="imported" і driveFileId. Такий протокол одразу позначається як записаний у Drive (не чернетка).
 4. Звірка з доповідною: drive_read доповідної → memo_register з переліком питань → memo_coverage → для кожного питання або memo_link_item (воно вже є в протоколі), або item_add з memoItemId (його треба дописати). Перед дописуванням покажи секретарю список.
@@ -195,7 +198,7 @@ export function buildServer({ store, drive, actor }) {
     const before = p.applied ? protocolText({ ...p, ...p.applied }, st, sty) : "";
     return {
       protocol: protocolLabel(p), draft: !!p.dirty,
-      target: p.driveFileId ? "нова редакція наявного файлу в Drive (попередня збережеться в історії версій)" : "новий файл у Drive",
+      target: p.origin === "imported" && p.driveFileId ? "імпортований документ: changes_apply його не перезаписує, нові питання дописуються точково через doc_paragraphs → doc_edit; текст нижче — лише вміст журналу, не майбутній документ" : p.driveFileId ? "нова редакція наявного файлу в Drive (попередня збережеться в історії версій)" : "новий файл у Drive",
       diff: p.applied ? lineDiff(before, after) : "(новий документ)",
       ...(a.full || !p.applied ? { text: after } : {}),
     };
@@ -219,7 +222,13 @@ export function buildServer({ store, drive, actor }) {
     else if (a.protocolIds?.length) targets = await Promise.all(a.protocolIds.map((id) => j.get({ protocolId: id })));
     else targets = [await j.get(pickRef(a))];
     if (!targets.length) return "Незастосованих правок немає.";
+    // Імпортовані протоколи — це підписані документи. Їх не можна перезбирати з короткого індексу:
+    // нові питання дописуються точково через doc_paragraphs → doc_edit, решта тексту не змінюється.
+    const imported = targets.filter((p) => p.origin === "imported" && p.driveFileId);
+    if (imported.length && !a.all) throw new JournalError(`Протокол ${imported.map(protocolLabel).join(", ")} імпортовано з наявного документа. Його не перезаписуємо цілком: прочитайте абзаци (doc_paragraphs) і допишіть нові питання точково (doc_edit) — решта тексту лишиться як є.`);
+    targets = targets.filter((p) => !imported.includes(p));
     const done = [];
+    const skipped = imported.map((p) => ({ protocol: protocolLabel(p), reason: "імпортований документ: допишіть через doc_edit" }));
     for (const p of targets) {
       const buf = await protocolDocx(p, st, await j.style());
       let file;
@@ -232,7 +241,64 @@ export function buildServer({ store, drive, actor }) {
       await j.markApplied(p.id, file.id, file.webViewLink);
       done.push({ protocol: protocolLabel(p), file: file.name, url: file.webViewLink });
     }
-    return { written: done };
+    return skipped.length ? { written: done, skipped } : { written: done };
+  });
+
+  // ---------- Точкові правки наявного документа (.docx) ----------
+  async function protocolFile(a) {
+    const d = needDrive();
+    const p = await j.get(pickRef(a));
+    if (!p.driveFileId) throw new JournalError("У протоколу немає файлу в Drive.");
+    const meta = await d.meta(p.driveFileId);
+    if (meta.mimeType !== MIME.docx) throw new JournalError(`Файл протоколу у форматі ${meta.mimeType === MIME.doc ? "Google Docs" : meta.mimeType}. Точкові правки поки працюють лише з .docx.`);
+    return { d, p, meta, buffer: await d.download(p.driveFileId) };
+  }
+
+  tool("doc_paragraphs", {
+    title: "Абзаци документа протоколу",
+    description: "Повертає абзаци файлу протоколу в Drive (.docx) з номерами i: текст і чи абзац є пунктом автоматичного списку (numbered). Потрібно перед doc_edit, щоб знайти, після якого абзацу вставляти нове питання і з якого абзацу брати оформлення.",
+    inputSchema: protocolRef,
+    annotations: { ...ro, openWorldHint: true },
+  }, async (a) => {
+    const { p, meta, buffer } = await protocolFile(a);
+    const { xml } = await loadDocx(buffer);
+    return { protocol: protocolLabel(p), file: meta.name, modified: meta.modifiedTime, paragraphs: paragraphs(xml) };
+  });
+
+  const docOp = z.object({
+    insertAfter: z.number().int().optional().describe("Вставити новий абзац після абзацу з цим номером (номери — з doc_paragraphs, до правок)."),
+    like: z.number().int().optional().describe("Номер абзацу-зразка: новий абзац отримає його оформлення (відступи, інтервали, нумерацію списку). Жирний/звичайний шрифт: lead — як перший фрагмент зразка, text — як останній."),
+    lead: z.string().optional().describe("Початок абзацу в оформленні першого фрагмента зразка, напр. «СЛУХАЛИ: » (жирним, якщо так у зразку)."),
+    text: z.string().optional().describe("Текст нового абзацу (після lead)."),
+    replaceIn: z.number().int().optional().describe("Замінити фрагмент тексту в абзаці з цим номером (напр. перенумерувати «4.1» на «5.1»)."),
+    from: z.string().optional(), to: z.string().optional(),
+    anchor: z.string().optional().describe("Перші слова абзацу insertAfter/replaceIn — для перевірки, що номер вказано правильно."),
+  });
+
+  tool("doc_edit", {
+    title: "Дописати в документ протоколу",
+    description: "Точково змінює наявний .docx протоколу: вставляє нові абзаци (оформлення береться з абзацу-зразка) і замінює фрагменти тексту. Решта документа — шапка, присутні, наявні питання, підписи, оформлення — лишається без змін. mode: preview — нічого не записує, показує зміни; test_copy — робить копію «ТЕСТ — …» у тій самій папці й записує правки в неї (оригінал не змінюється); write — записує в сам файл (попередня редакція лишається в історії версій Drive) і позначає чернетку протоколу в журналі записаною. test_copy і write — лише після «так» секретаря (confirmed=true). Нові питання мають збігатися з тими, що вже внесені в журнал (item_add).",
+    inputSchema: {
+      ...protocolRef,
+      ops: z.array(docOp).min(1),
+      mode: z.enum(["preview", "test_copy", "write"]),
+      confirmed: z.boolean().optional(),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  }, async (a) => {
+    const { d, p, meta, buffer } = await protocolFile(a);
+    let res;
+    try { res = await editDocx(buffer, a.ops); } catch (e) { if (e instanceof DocxEditError) throw new JournalError(e.message); throw e; }
+    if (a.mode === "preview") return { protocol: protocolLabel(p), file: meta.name, changes: res.diff, written: false };
+    if (a.confirmed !== true) throw new JournalError("Запис лише після «так» секретаря: передайте confirmed=true.");
+    if (a.mode === "test_copy") {
+      const copy = await d.copy(p.driveFileId, `ТЕСТ — ${meta.name}`);
+      const file = await d.replaceContent(copy.id, res.buffer);
+      return { protocol: protocolLabel(p), testCopy: { name: file.name, fileId: file.id, url: file.webViewLink }, changes: res.diff, note: "Оригінал не змінено. Копію можна перевірити (drive_read) і видалити вручну." };
+    }
+    const file = await d.replaceContent(p.driveFileId, res.buffer);
+    await j.markApplied(p.id, p.driveFileId, file.webViewLink || p.driveUrl);
+    return { protocol: protocolLabel(p), file: file.name, url: file.webViewLink, changes: res.diff, written: true };
   });
 
   tool("changes_rollback", {

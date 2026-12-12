@@ -77,6 +77,17 @@ export function createDrive({ clientId, clientSecret, getRefreshToken } = {}) {
       }
       return { file: m, text };
     },
+    // Вміст файлу як є (для точкових правок .docx).
+    async download(fileId) {
+      return Buffer.from(await (await call(`${API}/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`)).arrayBuffer());
+    },
+    // Копія файлу в тій самій папці (для пробного запису).
+    async copy(fileId, name) {
+      const res = await call(`${API}/files/${encodeURIComponent(fileId)}/copy?supportsAllDrives=true&fields=${fields}`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
+      });
+      return res.json();
+    },
     // Новий файл .docx у папці.
     async createDocx(folderId, name, buffer) {
       return multipart("POST", `${UPLOAD}/files?uploadType=multipart&supportsAllDrives=true&fields=${fields}`, { name, parents: [folderId], mimeType: MIME.docx }, buffer);
