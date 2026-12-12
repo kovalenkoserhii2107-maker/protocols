@@ -51,6 +51,13 @@ export function createDrive({ clientId, clientSecret, getRefreshToken } = {}) {
       });
       return (await call(url)).json();
     },
+    // Нова папка в «Моєму диску» Татьяни; файли в ній журнал бачить, бо створив їх сам.
+    async createFolder(name) {
+      const res = await call(`${API}/files?fields=${fields}&supportsAllDrives=true`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, mimeType: MIME.folder }),
+      });
+      return res.json();
+    },
     async meta(fileId) {
       return (await call(`${API}/files/${encodeURIComponent(fileId)}?fields=${fields}&supportsAllDrives=true`)).json();
     },
