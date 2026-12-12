@@ -52,9 +52,9 @@ export function createDrive({ clientId, clientSecret, getRefreshToken } = {}) {
       return (await call(url)).json();
     },
     // Нова папка в «Моєму диску» Татьяни; файли в ній журнал бачить, бо створив їх сам.
-    async createFolder(name) {
+    async createFolder(name, parentId) {
       const res = await call(`${API}/files?fields=${fields}&supportsAllDrives=true`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, mimeType: MIME.folder }),
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, mimeType: MIME.folder, ...(parentId ? { parents: [parentId] } : {}) }),
       });
       return res.json();
     },
@@ -88,6 +88,13 @@ export function createDrive({ clientId, clientSecret, getRefreshToken } = {}) {
       return multipart("PATCH", `${UPLOAD}/files/${encodeURIComponent(fileId)}?uploadType=multipart&supportsAllDrives=true&keepRevisionForever=true&fields=${fields}`, {}, buffer);
     },
     // Новий Google Doc з тексту (Drive конвертує text/plain).
+    // Завантаження наявного документа з пристрою (запасний шлях без Google Picker).
+    // .docx лишається .docx; .doc, .rtf, .odt, .pdf і текст Google перетворює на Google Doc, щоб журнал міг їх читати.
+    async uploadFile(folderId, name, buffer, sourceMime) {
+      const keep = sourceMime === MIME.docx || /\.docx$/i.test(name);
+      const meta = { name, parents: [folderId], ...(keep ? { mimeType: MIME.docx } : { mimeType: MIME.doc }) };
+      return multipart("POST", `${UPLOAD}/files?uploadType=multipart&supportsAllDrives=true&fields=${fields}`, meta, buffer, keep ? MIME.docx : (sourceMime || "application/octet-stream"));
+    },
     async createDoc(folderId, name, text) {
       return multipart("POST", `${UPLOAD}/files?uploadType=multipart&supportsAllDrives=true&fields=${fields}`, { name, parents: [folderId], mimeType: MIME.doc }, Buffer.from(text, "utf8"), "text/plain; charset=UTF-8");
     },
