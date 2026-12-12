@@ -357,10 +357,10 @@ export function buildServer({ store, drive, actor }) {
 
   tool("drive_upload", {
     title: "Додати документ у Drive",
-    description: "Зберігає документ, який секретар надіслала в чат, у папку кафедри і реєструє його. Передайте text (буде створено Google Doc) або base64 вмісту файлу .docx. kind визначає папку. Можна відразу прив'язати до протоколу.",
+    description: "Зберігає документ у папку журналу на Диску секретаря і реєструє його. Так само імпортуються наявні протоколи, коли вибір файлів у Google не відкривається: секретар прикріплює файли в чат або Claude читає їх своїм конектором Google Drive, а сюди передається повний текст кожного документа (буде створено Google Doc) або base64 .docx. sourceUrl — посилання на оригінал, якщо є. Якщо папки ще немає, журнал створить «Журнал протоколів кафедри». Після імпорту протоколу розберіть текст і проіндексуйте через protocol_create з origin=imported і цим driveFileId.",
     inputSchema: {
       name: z.string(), kind: z.enum(["protocol", "extract", "memo", "incoming"]),
-      text: z.string().optional(), base64: z.string().optional(),
+      text: z.string().optional(), base64: z.string().optional(), sourceUrl: z.string().url().optional(),
       date: z.string().optional(), protocolId: z.string().optional(), note: z.string().optional(),
     },
     annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
@@ -368,13 +368,17 @@ export function buildServer({ store, drive, actor }) {
     const d = needDrive();
     const st = await j.settings();
     const folderKey = { protocol: "protocols", extract: "extracts", memo: "memos", incoming: "incoming" }[a.kind];
-    const folder = st.folders?.[folderKey] || st.driveFolderId;
-    if (!folder) throw new JournalError("Не вказано папку Drive (settings_update).");
+    let folder = st.folders?.[folderKey] || st.driveFolderId;
+    if (!folder) {
+      const f = await d.createFolder("Журнал протоколів кафедри");
+      await j.updateSettings({ driveFolderId: f.id, driveFolderName: f.name, driveFolderCreated: true, folders: { ...st.folders, protocols: st.folders?.protocols || f.id } });
+      folder = f.id;
+    }
     let file;
     if (a.base64) file = await d.createDocx(folder, a.name.endsWith(".docx") ? a.name : `${a.name}.docx`, Buffer.from(a.base64, "base64"));
     else if (a.text) file = await d.createDoc(folder, a.name, a.text);
     else throw new JournalError("Потрібен text або base64.");
-    const doc = await j.registerDocument({ kind: a.kind, title: a.name, date: a.date, fileId: file.id, url: file.webViewLink, protocolId: a.protocolId, note: a.note });
+    const doc = await j.registerDocument({ kind: a.kind, title: a.name, date: a.date, fileId: file.id, url: file.webViewLink, protocolId: a.protocolId, note: [a.note, a.sourceUrl && `Оригінал: ${a.sourceUrl}`].filter(Boolean).join("\n") || undefined });
     return { documentId: doc.id, fileId: file.id, url: file.webViewLink, next: a.kind === "protocol" ? "Розберіть текст і проіндексуйте через protocol_create з origin=imported і цим driveFileId." : undefined };
   });
 
