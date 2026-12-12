@@ -67,6 +67,9 @@ export function isoDate(s) {
 
 export const uaDate = (iso) => (iso ? iso.split("-").reverse().join(".") : "");
 
+// З цієї дати кафедра нумерує протоколи за календарним роком.
+export const CALENDAR_NUMBERING_FROM = "2026-01-01";
+
 export function academicYearOf(iso, startMonth = 9) {
   const [y, m] = iso.split("-").map(Number);
   if (startMonth === 1) return String(y); // календарний рік: «2026»
@@ -230,6 +233,8 @@ export function createJournal(baseStore, { actor = "mcp" } = {}) {
     // («2025/2026»), отримують календарний рік за датою протоколу. Змінюється лише мітка року
     // в індексі журналу: номер протоколу, документ у Drive і стан чернетки не чіпаємо.
     // Якщо в календарному році вже є такий самий номер, запис лишаємо як є і повертаємо його.
+    // Протоколи до 2026 року не чіпаємо зовсім: до 2026-го кафедра нумерувала інакше, і їхні
+    // мітки лишаються такими, як їх записали під час імпорту.
     async migrateYearLabels() {
       return baseStore.transaction(async (s) => {
         const stored = (await s.get(COL.settings, "main")) || {};
@@ -239,7 +244,7 @@ export function createJournal(baseStore, { actor = "mcp" } = {}) {
         const taken = new Set(all.filter((p) => !String(p.year).includes("/")).map((p) => `${p.year}|${p.number}|${p.suffix || ""}`));
         const changed = [], skipped = [];
         for (const p of all) {
-          if (!String(p.year).includes("/") || !p.date) continue;
+          if (!String(p.year).includes("/") || !p.date || p.date < CALENDAR_NUMBERING_FROM) continue;
           const year = p.date.slice(0, 4), k = `${year}|${p.number}|${p.suffix || ""}`;
           if (taken.has(k)) { skipped.push(p.id); continue; }
           taken.add(k);

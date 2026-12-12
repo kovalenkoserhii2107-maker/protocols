@@ -187,11 +187,14 @@ test("мітки навчального року переходять на ка�
   await store.put("protocols", "a", { id: "a", year: "2025/2026", number: 1, suffix: "", date: "2026-01-06", items: [], dirty: true, pendingSince: "x" });
   await store.put("protocols", "b", { id: "b", year: "2025/2026", number: 7, suffix: "", date: "2026-03-17", items: [], dirty: false, applied: { year: "2025/2026", number: 7 } });
   await store.put("protocols", "c", { id: "c", year: "2025", number: 12, suffix: "", date: "2025-08-16", items: [], dirty: false });
-  await store.put("protocols", "d", { id: "d", year: "2024/2025", number: 12, suffix: "", date: "2025-02-01", items: [], dirty: false });
+  await store.put("protocols", "d", { id: "d", year: "2024/2025", number: 1, suffix: ".1", date: "2024-09-06", items: [], dirty: false });
+  await store.put("protocols", "e", { id: "e", year: "2026", number: 9, suffix: "", date: "2026-04-01", items: [], dirty: false });
+  await store.put("protocols", "f", { id: "f", year: "2025/2026", number: 9, suffix: "", date: "2026-04-09", items: [], dirty: false });
   const j = createJournal(store, { actor: "test" });
   const r = await j.migrateYearLabels();
   assert.deepEqual(r.changed.sort(), ["a", "b"]);
-  assert.deepEqual(r.skipped, ["d"]);
+  assert.deepEqual(r.skipped, ["f"]); // у 2026 році вже є № 9
+  assert.equal((await store.get("protocols", "f")).year, "2025/2026");
   const a = await store.get("protocols", "a"), b = await store.get("protocols", "b"), d = await store.get("protocols", "d");
   assert.equal(a.year, "2026"); assert.equal(a.number, 1); assert.equal(a.dirty, true); assert.equal(a.pendingSince, "x");
   assert.equal(b.year, "2026"); assert.equal(b.applied.year, "2026"); assert.equal(b.dirty, false);
