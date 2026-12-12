@@ -1,0 +1,96 @@
+# Журнал протоколів кафедри
+
+MCP-сервер, через який секретар кафедри веде журнал протоколів у чаті з Claude: додає протоколи, переносить і дописує питання, звіряє протоколи з доповідною, робить протокол із витягу, формує витяги, веде довідник людей і завдання. Документи зберігаються в Google Диску, сервер тримає лише індекс.
+
+Інтерфейс для перегляду (`web/`) — чернетка на паузі: його доробимо після того, як Claude прочитає справжні протоколи.
+
+## Як це влаштовано
+
+```
+Чат Claude (Татьяна) ──MCP──▶ Vercel: /mcp/<ключ>  ──▶ Upstash Redis (індекс, журнал змін, довідник, стиль, завдання)
+                                       │
+                                       └──▶ Google Drive API (лише вибрані файли + створені журналом)
+Татьяна один раз ──▶ /connect ──▶ згода Google ──▶ refresh token (зашифрований) у Redis
+```
+
+- **Документи — у Google Диску**, це джерело правди. У Redis — індекс: номер, дата, навчальний рік, порядок денний, присутні, підписи, посилання на файл.
+- **Доступ до Диска** — одна згода Татьяни на сторінці `/connect`. Область `drive.file`: журнал бачить тільки файли, які вона вибрала в Google Picker, і ті, що створив сам. Refresh token шифрується (AES-256-GCM) і лежить у Redis, не в браузері й не в репозиторії.
+- **Доступ до MCP** — секретний ключ у шляху: `https://<проєкт>.vercel.app/mcp/<ключ>`. У кожної людини свій ключ (`MCP_TOKENS`), її ім'я пишеться в журнал змін.
+
+## Як працюють правки
+
+Кожна зміна протоколу спершу змінює лише індекс: протокол стає чернеткою. Далі два режими:
+
+1. **З прев'ю.** Татьяна просить показати, що вийшло: Claude викликає `changes_preview` (порівняння «було / стане» по рядках) і записує в Диск через `changes_apply` після її підтвердження.
+2. **Одразу.** Без прев'ю Claude пропонує одним питанням записати всі правки (`changes_pending`) і після її «так» викликає `changes_apply` з `all=true`.
+
+Без її «так» у Диск нічого не пишеться (`confirmed: true` обов'язковий). Наявний файл оновлюється новою редакцією, попередня лишається в історії версій Диска (`keepRevisionForever`). Сервер також тримає 10 попередніх записаних редакцій кожного протоколу: `changes_rollback` повертає попередню. Кожна дія пишеться в журнал змін: хто, коли, що змінилося.
+
+## Модель даних (Redis, хеш `kp:<колекція>`)
+
+| Колекція | Що зберігає |
+|---|---|
+| `protocols` | `year` («2025/2026»), `number`, `suffix` («а» для 5а), `date`, `title`, `status`, `origin` (imported / created / from_extract), `attendees {present, absent, invited}`, `chair`, `secretary`, `items[]`, `driveFileId`, `driveUrl`, `dirty`, `applied` (знімок останньої записаної редакції), `appliedHistory[]` |
+| `items[]` у протоколі | `id`, `title`, `heard` (СЛУХАЛИ), `spoke` (ВИСТУПИЛИ), `decided` (УХВАЛИЛИ), `votes {for, against, abstained}`, `origin` (original / added / moved / extract), `memoItemId`, `extractId`, `note` |
+| `memos` | доповідні: `title`, `date`, `items[] {text, year, expectedProtocolNumber, expectedDate, status: open / covered / added, protocolId, itemId}` |
+| `extracts` | витяги: `year`, `protocolNumber`, `date`, `item`, `protocolId` (порожньо — протоколу немає) |
+| `documents` | реєстр документів у Диску: доповідні, витяги, вхідні |
+| `people` | довідник: `fullName`, `shortName` («Коваленко Т. В.»), `position`, `degree`, `title`, `roles` (head, secretary, member, speaker, guest), `active` |
+| `tasks` | доручення: `title`, `details`, `protocolId`, `due`, `status`, `result` |
+| `settings` | `main` (реквізити, папки, місяць початку навч. року), `style` (профіль стилю), `drive` (стан підключення, без токенів) |
+| `audit` | журнал змін: `at`, `actor`, `tool`, `summary`, `changes` |
+| `drive_selection` | файли, вибрані в Picker |
+| `users` | для майбутнього інтерфейсу: email Google-акаунта і роль (owner / editor / viewer) |
+
+Нумерація — в межах навчального року; наявні протоколи не перенумеровуються, вставка між ними — з літерним індексом.
+
+## Стиль і довідник людей
+
+- **Профіль стилю** (`settings/style`): шапка, шаблон назви, формат дати, мітки СЛУХАЛИ / ВИСТУПИЛИ / УХВАЛИЛИ, формат голосування, рядки підписів, оформлення витягу, типові формулювання (`phrasebook`). Після підключення Диска Claude читає зразки (`style_learn`) і зберігає профіль (`style_save`). Прев'ю і `.docx` будуються з одного й того самого профілю (`src/render.js`), тож прев'ю відповідає документу.
+- **Довідник людей** (`people`): голова й секретар підставляються в нові протоколи автоматично, `presentAllMembers` бере всіх членів кафедри. Дані людей лежать лише в Redis, не в репозиторії.
+
+## MCP-інструменти (40)
+
+| Група | Інструменти |
+|---|---|
+| Журнал | `journal_list`, `protocol_get`, `items_search`, `journal_check`, `history_list` |
+| Протоколи (чернетка) | `protocol_create`, `protocol_update`, `item_add`, `item_update`, `item_remove`, `items_move` |
+| Погодження | `changes_pending`, `changes_preview`, `changes_apply`, `changes_rollback`, `changes_discard` |
+| Доповідна | `memo_register`, `memo_coverage`, `memo_link_item` |
+| Витяги | `extract_register`, `extracts_list`, `protocol_from_extract`, `extract_make` |
+| Диск | `drive_list`, `drive_read`, `drive_upload`, `documents_list` |
+| Стиль | `style_get`, `style_learn`, `style_save` |
+| Люди | `people_list`, `person_upsert` |
+| Завдання | `task_create`, `task_list`, `task_close` |
+| Налаштування | `settings_get`, `settings_update`, `access_list`, `access_set`, `access_remove` |
+
+Повні описи для Claude і правила роботи (`INSTRUCTIONS`) — у `src/tools.js`.
+
+## Розгортання на Vercel
+
+### 1. Google Cloud (робить власник)
+1. https://console.cloud.google.com → новий проєкт «kafedra-protokoly».
+2. **APIs & Services → Library**: увімкнути **Google Drive API** і **Google Picker API**.
+3. **OAuth consent screen**: External, назва «Журнал протоколів», область `.../auth/drive.file`. Перевести в **In production** (для `drive.file` перевірка Google не потрібна; у режимі Testing доступ злітає через 7 днів).
+4. **Credentials → Create credentials → OAuth client ID** → Web application. Authorized redirect URI: `https://<проєкт>.vercel.app/api/oauth/callback`. Authorized JavaScript origin: `https://<проєкт>.vercel.app`. Зберегти Client ID і Client secret.
+5. **Credentials → API key**: обмежити Google Picker API і доменом `<проєкт>.vercel.app`.
+6. Номер проєкту (Project number) — на головній сторінці проєкту.
+
+### 2. Vercel
+1. Add New → Project → імпортувати цей репозиторій (окремий проєкт, Framework: Other).
+2. Storage → Marketplace → **Upstash Redis** (Free) → підключити до проєкту (додасть `KV_REST_API_URL`, `KV_REST_API_TOKEN`).
+3. Settings → Environment Variables: усе з `.env.example`.
+4. Redeploy.
+
+### 3. Підключення
+1. Татьяна відкриває `https://<проєкт>.vercel.app/connect?key=<CONNECT_KEY>`, входить у Google, дає згоду, вибирає папку для нових документів і наявні протоколи.
+2. У Claude: Settings → Connectors → Add custom connector → URL `https://<проєкт>.vercel.app/mcp/<її ключ>`.
+3. В окремому чаті: «Проіндексуй протоколи з Диска, вивчи стиль і заповни довідник людей».
+
+## Локально
+
+```
+npm install
+npm test          # сценарії через справжній MCP-клієнт, сховище в пам'яті, фальшивий Диск
+npm start         # http://localhost:8787/mcp/<ключ>, без Диска
+```

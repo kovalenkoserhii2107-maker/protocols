@@ -1,0 +1,162 @@
+// Сценарії Татьяни через справжній MCP-клієнт, зі сховищем у пам'яті і фальшивим Drive.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import mammoth from "mammoth";
+import { buildServer } from "../src/tools.js";
+import { createMemoryStore } from "../src/store/memory.js";
+
+function fakeDrive() {
+  const files = new Map();
+  let n = 0;
+  const mk = (name, buffer, mimeType) => { const id = `f${++n}`; const f = { id, name, mimeType, webViewLink: `https://drive.example/${id}`, buffer, revisions: [] }; files.set(id, f); return f; };
+  return {
+    files,
+    async createDocx(folder, name, buffer) { return mk(name, buffer, "docx"); },
+    async createDoc(folder, name, text) { return mk(name, Buffer.from(text), "doc"); },
+    async replaceContent(id, buffer) { const f = files.get(id); f.revisions.push(f.buffer); f.buffer = buffer; return f; },
+    async list() { return { files: [...files.values()].map(({ buffer, revisions, ...f }) => f) }; },
+    async readText(id) { const f = files.get(id); return { file: f, text: (await mammoth.extractRawText({ buffer: f.buffer })).value }; },
+  };
+}
+
+async function connect(drive) {
+  const server = buildServer({ store: createMemoryStore(), drive, actor: "Тетяна" });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await server.connect(a);
+  const client = new Client({ name: "test", version: "1" });
+  await client.connect(b);
+  const call = async (name, args = {}) => {
+    const r = await client.callTool({ name, arguments: args });
+    const text = r.content[0].text;
+    if (r.isError) return { error: text };
+    try { return JSON.parse(text); } catch { return text; }
+  };
+  return { client, call };
+}
+
+test("журнал: створення, нумерація, перенесення, прев'ю, запис усіх, відкат", async () => {
+  const drive = fakeDrive();
+  const { client, call } = await connect(drive);
+  const tools = (await client.listTools()).tools.map((t) => t.name);
+  assert.ok(tools.length >= 30, `інструментів: ${tools.length}`);
+
+  await call("settings_update", { department: "Кафедра психології", chair: "Голова К.", secretary: "Секретар С.", driveFolderId: "root" });
+  const p1 = await call("protocol_create", { date: "2025-09-03", items: [{ title: "Затвердження плану роботи" }, { title: "Різне" }] });
+  const p2 = await call("protocol_create", { date: "15.10.2025", items: [{ title: "Атестація аспірантів" }] });
+  assert.equal(p1.label, "№ 1 від 03.09.2025");
+  assert.equal(p2.label, "№ 2 від 15.10.2025");
+  assert.equal(p1.year, "2025/2026");
+
+  const dup = await call("protocol_create", { date: "2025-10-20", number: 2 });
+  assert.match(dup.error, /вже є протокол № 2/);
+
+  // Режим «одразу»: записати всі чернетки після «так».
+  const pending = await call("changes_pending");
+  assert.equal(pending.length, 2);
+  const applied = await call("changes_apply", { all: true, confirmed: true });
+  assert.equal(applied.written.length, 2);
+  assert.equal((await call("changes_pending")).length, 0);
+
+  // Перенесення питання «Різне» з № 1 до № 2.
+  const full1 = await call("protocol_get", { protocolId: p1.protocolId });
+  const riznе = full1.items.find((x) => x.title === "Різне");
+  await call("items_move", { from: { protocolId: p1.protocolId }, itemIds: [riznе.id], to: { year: "2025/2026", number: 2 } });
+  const full2 = await call("protocol_get", { protocolId: p2.protocolId });
+  assert.deepEqual(full2.items.map((x) => x.title), ["Атестація аспірантів", "Різне"]);
+
+  // Режим «з прев'ю».
+  const prev = await call("changes_preview", { protocolId: p2.protocolId });
+  assert.match(prev.diff, /\+ 2\. Різне/);
+  const noConfirm = await call("changes_apply", { protocolId: p2.protocolId });
+  assert.ok(noConfirm.error, "без confirmed не записує");
+  await call("changes_apply", { protocolIds: [p1.protocolId, p2.protocolId], confirmed: true });
+  const fileId = (await call("protocol_get", { protocolId: p2.protocolId })).driveFileId;
+  const text = (await drive.readText(fileId)).text;
+  assert.match(text, /ПРОТОКОЛ № 2 від 15\.10\.2025/);
+  assert.match(text, /УХВАЛИЛИ/);
+  assert.equal(drive.files.get(fileId).revisions.length, 1, "попередня редакція збережена");
+
+  // Відкат до попередньої редакції.
+  const rb = await call("changes_rollback", { protocolId: p2.protocolId });
+  assert.equal(rb.items, 1);
+  assert.equal(rb.draft, true);
+
+  const hist = await call("history_list", {});
+  assert.ok(hist.every((h) => h.actor === "Тетяна"));
+  assert.ok(hist.some((h) => h.tool === "items_move"));
+});
+
+test("доповідна, витяг без протоколу, перевірка, завдання, доступ", async () => {
+  const drive = fakeDrive();
+  const { call } = await connect(drive);
+  await call("settings_update", { driveFolderId: "root" });
+  const p1 = await call("protocol_create", { date: "2024-09-02", items: [{ title: "Розподіл обов'язків" }] });
+  await call("protocol_create", { date: "2024-11-10", number: 3 });
+
+  const memo = await call("memo_register", { title: "Доповідна до ректора", items: [
+    { text: "Обговорення результатів сесії", year: "2024/2025", expectedProtocolNumber: 1 },
+    { text: "Розподіл обов'язків", year: "2024/2025", expectedProtocolNumber: 1 },
+  ] });
+  const cov = await call("memo_coverage", { memoId: memo.memoId });
+  assert.equal(cov[0].items[0].candidates[0].protocol, "№ 1 від 02.09.2024");
+  const full = await call("protocol_get", { protocolId: p1.protocolId });
+  await call("memo_link_item", { memoItemId: memo.items[1].memoItemId, protocolId: p1.protocolId, itemId: full.items[0].id });
+  await call("item_add", { protocolId: p1.protocolId, position: 1, item: { title: "Обговорення результатів сесії", memoItemId: memo.items[0].memoItemId } });
+  const cov2 = await call("memo_coverage", { memoId: memo.memoId });
+  assert.deepEqual(cov2[0].items.map((x) => x.status), ["added", "covered"]);
+
+  const ex = await call("extract_register", { protocolNumber: 2, date: "2024-10-01", item: { title: "Розподіл навчального навантаження", decided: "Затвердити розподіл." } });
+  assert.equal(ex.hasProtocol, false);
+  const problems = await call("journal_check", { year: "2024/2025" });
+  assert.ok(problems.some((x) => x.kind === "extract_without_protocol"));
+  assert.ok(problems.some((x) => x.kind === "gap"));
+  const fromEx = await call("protocol_from_extract", { extractId: ex.extractId });
+  assert.equal(fromEx.label, "№ 2 від 01.10.2024");
+  assert.equal(fromEx.origin, "from_extract");
+  assert.equal((await call("extracts_list", { withoutProtocol: true })).length, 0);
+
+  await call("changes_apply", { all: true, confirmed: true });
+  const ext = await call("extract_make", { protocolId: fromEx.protocolId, itemId: (await call("protocol_get", { protocolId: fromEx.protocolId })).items[0].id, confirmed: true });
+  assert.match(ext.file, /^Витяг з протоколу № 2 від 01\.10\.2024/);
+
+  const up = await call("drive_upload", { name: "Лист деканату", kind: "incoming", text: "Текст листа" });
+  assert.ok(up.fileId);
+  assert.equal((await call("documents_list", { kind: "incoming" })).length, 1);
+
+  const t = await call("task_create", { title: "Дописати питання з доповідної", due: "2026-12-20" });
+  assert.equal((await call("task_list")).length, 1);
+  await call("task_close", { taskId: t.id, result: "Готово" });
+  assert.equal((await call("task_list")).length, 0);
+
+  await call("access_set", { email: "Owner@Example.com", role: "owner" });
+  await call("access_set", { email: "viewer@example.com", role: "viewer" });
+  const last = await call("access_remove", { email: "owner@example.com" });
+  assert.match(last.error, /останнього власника/);
+});
+
+test("довідник людей і профіль стилю потрапляють у документ", async () => {
+  const drive = fakeDrive();
+  const { call } = await connect(drive);
+  await call("settings_update", { driveFolderId: "root" });
+  await call("person_upsert", { fullName: "Петренко Олена Іванівна", position: "завідувач кафедри", roles: ["head", "member"] });
+  await call("person_upsert", { fullName: "Сидоренко Ігор Петрович", roles: ["secretary", "member"] });
+  await call("person_upsert", { fullName: "Мельник Анна Сергіївна", roles: ["member"] });
+  const second = await call("person_upsert", { fullName: "Інша Людина", roles: ["head"] });
+  assert.match(second.error, /уже має/);
+  await call("style_save", { dateFormat: "d MMMM yyyy р.", decidedLabel: "ВИРІШИЛИ:", signatureLines: ["Завідувач кафедри ________ {chair}", "Секретар ________ {secretary}"], learnedFrom: ["f-old-1"] });
+
+  const p = await call("protocol_create", { date: "2026-12-03", presentAllMembers: true, absent: ["Мельник А. С."], items: [{ title: "Звіт", decided: "Взяти до відома.", votes: { for: 2, against: 0, abstained: 0 } }] });
+  const full = await call("protocol_get", { protocolId: p.protocolId });
+  assert.equal(full.chair, "Петренко О. І.");
+  assert.equal(full.secretary, "Сидоренко І. П.");
+  assert.deepEqual(full.attendees.present, ["Петренко О. І.", "Сидоренко І. П."]);
+
+  const prev = await call("changes_preview", { protocolId: p.protocolId });
+  assert.match(prev.text, /від 3 грудня 2026 р\./);
+  assert.match(prev.text, /ВИРІШИЛИ: Взяти до відома\./);
+  await call("changes_apply", { protocolId: p.protocolId, confirmed: true });
+  const text = (await drive.readText(full.driveFileId ?? (await call("protocol_get", { protocolId: p.protocolId })).driveFileId)).text;
+  assert.match(text, /Завідувач кафедри ________ Петренко О\. І\./);
+});

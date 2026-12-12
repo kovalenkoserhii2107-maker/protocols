@@ -1,0 +1,98 @@
+// Google Drive: документи живуть тут, у базі лише індекс і посилання.
+// Доступ від імені Татьяни: одна згода на сторінці /connect, refresh token зберігається
+// зашифрованим у приватному сховищі (Redis), ніколи не в браузері й не в репозиторії.
+// Область — drive.file: сервер бачить лише файли, які Татьяна вибрала в Google Picker, і ті, що створив сам.
+import { OAuth2Client } from "google-auth-library";
+import mammoth from "mammoth";
+
+const API = "https://www.googleapis.com/drive/v3";
+const UPLOAD = "https://www.googleapis.com/upload/drive/v3";
+export const MIME = {
+  doc: "application/vnd.google-apps.document",
+  folder: "application/vnd.google-apps.folder",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+};
+
+export const DRIVE_SCOPES = ["https://www.googleapis.com/auth/drive.file", "openid", "email"];
+
+// getRefreshToken: async () => рядок або null, коли Диск ще не підключено.
+export function createDrive({ clientId, clientSecret, getRefreshToken } = {}) {
+  if (!clientId || !clientSecret) return null; // OAuth-клієнт ще не налаштовано
+  const auth = new OAuth2Client(clientId, clientSecret);
+  let ready = false;
+
+  async function accessToken() {
+    if (!ready) {
+      const rt = await getRefreshToken();
+      if (!rt) throw new Error("Google Диск ще не підключено: Татьяні треба один раз відкрити сторінку підключення (/connect) і дати згоду.");
+      auth.setCredentials({ refresh_token: rt });
+      ready = true;
+    }
+    return (await auth.getAccessToken()).token;
+  }
+
+  async function call(url, init = {}) {
+    const token = await accessToken();
+    const res = await fetch(url, { ...init, headers: { Authorization: `Bearer ${token}`, ...(init.headers || {}) } });
+    if (!res.ok) throw new Error(`Drive ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    return res;
+  }
+  const fields = "id,name,mimeType,modifiedTime,webViewLink,parents,size";
+
+  return {
+    accessToken,
+    async list(folderId, { query, pageToken } = {}) {
+      const q = [`'${folderId.replace(/'/g, "")}' in parents`, "trashed = false"];
+      if (query) q.push(`name contains '${query.replace(/['\\]/g, "")}'`);
+      const url = `${API}/files?` + new URLSearchParams({
+        q: q.join(" and "), fields: `nextPageToken,files(${fields})`, pageSize: "200",
+        orderBy: "name", supportsAllDrives: "true", includeItemsFromAllDrives: "true",
+        ...(pageToken ? { pageToken } : {}),
+      });
+      return (await call(url)).json();
+    },
+    async meta(fileId) {
+      return (await call(`${API}/files/${encodeURIComponent(fileId)}?fields=${fields}&supportsAllDrives=true`)).json();
+    },
+    // Повертає текст документа: Google Docs експортуємо в text/plain, .docx розбираємо mammoth.
+    async readText(fileId) {
+      const m = await this.meta(fileId);
+      let text;
+      if (m.mimeType === MIME.doc) {
+        text = await (await call(`${API}/files/${encodeURIComponent(fileId)}/export?mimeType=text/plain`)).text();
+      } else if (m.mimeType === MIME.docx) {
+        const buf = Buffer.from(await (await call(`${API}/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`)).arrayBuffer());
+        text = (await mammoth.extractRawText({ buffer: buf })).value;
+      } else if (m.mimeType?.startsWith("text/")) {
+        text = await (await call(`${API}/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`)).text();
+      } else {
+        throw new Error(`Формат ${m.mimeType} поки не читається. Підтримуються Google Docs, .docx і текст.`);
+      }
+      return { file: m, text };
+    },
+    // Новий файл .docx у папці.
+    async createDocx(folderId, name, buffer) {
+      return multipart("POST", `${UPLOAD}/files?uploadType=multipart&supportsAllDrives=true&fields=${fields}`, { name, parents: [folderId], mimeType: MIME.docx }, buffer);
+    },
+    // Нова редакція наявного файлу. Drive зберігає попередні редакції, тож це можна відкотити.
+    // Якщо файл — Google Doc, Drive конвертує .docx у нього (оформлення береться з шаблону).
+    async replaceContent(fileId, buffer) {
+      // keepRevisionForever: попередня редакція .docx не зникне через 30 днів (для Google Docs історія зберігається завжди).
+      return multipart("PATCH", `${UPLOAD}/files/${encodeURIComponent(fileId)}?uploadType=multipart&supportsAllDrives=true&keepRevisionForever=true&fields=${fields}`, {}, buffer);
+    },
+    // Новий Google Doc з тексту (Drive конвертує text/plain).
+    async createDoc(folderId, name, text) {
+      return multipart("POST", `${UPLOAD}/files?uploadType=multipart&supportsAllDrives=true&fields=${fields}`, { name, parents: [folderId], mimeType: MIME.doc }, Buffer.from(text, "utf8"), "text/plain; charset=UTF-8");
+    },
+  };
+
+  async function multipart(method, url, metadata, buffer, mediaType = MIME.docx) {
+    const boundary = "kp" + Math.random().toString(16).slice(2);
+    const body = Buffer.concat([
+      Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: ${mediaType}\r\n\r\n`),
+      buffer,
+      Buffer.from(`\r\n--${boundary}--`),
+    ]);
+    return (await call(url, { method, body, headers: { "Content-Type": `multipart/related; boundary=${boundary}` } })).json();
+  }
+}
