@@ -1,7 +1,7 @@
 // HTTP-обробник MCP (Streamable HTTP, без сесій). Кожен запит — новий сервер.
 // Доступ: секретний ключ у шляху, /mcp/<ключ>. Кожен ключ належить одній людині,
 // її ім'я потрапляє в журнал змін («хто змінив»).
-import { timingSafeEqual } from "node:crypto";
+import { timingSafeEqual, createHash } from "node:crypto";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { buildServer } from "./tools.js";
 
@@ -22,10 +22,20 @@ function whoIs(tokens, given) {
   return null;
 }
 
+// Особисті ключі, які людина сама отримала на сторінці /connect після входу через Google.
+// У базі лежить лише SHA-256 ключа, сам ключ бачить тільки вона.
+export const keyHash = (token) => createHash("sha256").update(String(token)).digest("hex");
+async function whoIsStored(store, given) {
+  if (!given || given.length < 32 || !store?.get) return null;
+  const rec = await store.get("mcp_keys", keyHash(given)).catch(() => null);
+  return rec && rec.active ? rec.name : null;
+}
+
 export function createMcpHandler({ store, drive, tokens }) {
   return async function handle(req, res) {
     const m = (req.path || new URL(req.url, "http://x").pathname).match(/\/mcp\/([^/]+)\/?$/);
-    const actor = m && whoIs(tokens, decodeURIComponent(m[1]));
+    const given = m && decodeURIComponent(m[1]);
+    const actor = m && (whoIs(tokens, given) || await whoIsStored(store, given));
     if (!actor) { res.statusCode = 404; return res.end("Not found"); }
     if (req.method !== "POST") {
       res.statusCode = 405; res.setHeader("Allow", "POST");
