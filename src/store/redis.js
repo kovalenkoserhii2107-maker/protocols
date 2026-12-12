@@ -16,8 +16,11 @@ export function createRedisStore(redis = redisFromEnv(), prefix = "kp") {
   const store = {
     async get(col, id) { const d = parse(await redis.hget(key(col), id)); return d ? { ...d, id } : null; },
     async list(col) {
-      const all = (await redis.hgetall(key(col))) || {};
-      return Object.entries(all).map(([id, v]) => ({ ...parse(v), id }));
+      // Без automaticDeserialization Upstash повертає HGETALL як плаский масив [ключ, значення, ...],
+      // а не об'єкт. Раніше це ламало кожен виклик, щойно в колекції з'являвся перший запис.
+      const raw = (await redis.hgetall(key(col))) || [];
+      const pairs = Array.isArray(raw) ? raw.reduce((acc, v, i) => (i % 2 ? acc[acc.length - 1].push(v) : acc.push([v]), acc), []) : Object.entries(raw);
+      return pairs.map(([id, v]) => ({ ...parse(v), id }));
     },
     async put(col, id, doc) { await redis.hset(key(col), { [id]: JSON.stringify({ ...doc, id }) }); },
     async del(col, id) { await redis.hdel(key(col), id); },
