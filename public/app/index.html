@@ -6,7 +6,7 @@
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#1f3a5f">
   <title>Журнал протоколів кафедри</title>
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="/app/styles.css">
 </head>
 <body>
   <header class="top">
@@ -18,7 +18,7 @@
     <section id="login" class="card center" hidden>
       <h1>Журнал протоколів кафедри</h1>
       <p>Увійдіть через Google-акаунт, якому надано доступ.</p>
-      <button id="btn-login" class="primary">Увійти через Google</button>
+      <a id="btn-login" class="primary btn" href="/api/view/login">Увійти через Google</a>
       <p id="login-msg" class="muted"></p>
     </section>
 
@@ -28,6 +28,7 @@
         <button data-tab="stats">Зведення</button>
         <button data-tab="memos">Доповідні</button>
         <button data-tab="extracts">Витяги</button>
+        <button data-tab="registers">Реєстри</button>
         <button data-tab="docs">Документи</button>
         <button data-tab="tasks">Завдання</button>
         <button data-tab="people">Люди</button>
@@ -39,6 +40,6 @@
   </main>
 
   <dialog id="protocol-dialog"><div id="protocol-body"></div><form method="dialog"><button class="primary">Закрити</button></form></dialog>
-  <script type="module" src="app.js"></script>
+  <script type="module" src="/app/app.js"></script>
 </body>
 </html>

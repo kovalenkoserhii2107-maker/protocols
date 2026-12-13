@@ -294,3 +294,24 @@ test("папки, файли, копії й Google Таблиці-реєстри
   assert.equal(ap.updatedRows, 1);
   assert.equal(files.has("x1") && files.has("s1"), true);
 });
+
+test("інтерфейс перегляду: вхід лише для дозволених адрес, без токенів і повних історій", async () => {
+  const { viewRole, viewData } = await import("../src/viewer.js");
+  const store = createMemoryStore();
+  const env = { ALLOWED_EMAILS: "a@x.com", VIEW_EMAILS: "b@x.com" };
+  assert.equal(await viewRole("A@x.com", env, store), "owner");
+  assert.equal(await viewRole("b@x.com", env, store), "owner");
+  assert.equal(await viewRole("c@x.com", env, store), null);
+  await store.put("users", "c@x.com", { email: "c@x.com", role: "viewer" });
+  assert.equal(await viewRole("c@x.com", env, store), "viewer");
+  await store.put("protocols", "p1", { number: 1, date: "2026-01-12", items: [], applied: { big: 1 }, appliedHistory: [1] });
+  await store.put("audit", "a1", { at: "2026-01-12T10:00:00Z", actor: "Т", summary: "s", changes: { x: 1 } });
+  await store.put("settings", "drive", { connected: true, email: "a@x.com", scope: "drive" });
+  const drive = { async search() { return { files: [{ name: "Реєстр", webViewLink: "https://docs.google.com/x", modifiedTime: "2026-01-01" }] }; } };
+  const d = await viewData(store, drive, { email: "c@x.com", role: "viewer" });
+  assert.equal(d.protocols[0].applied, undefined);
+  assert.equal(d.audit[0].changes, undefined);
+  assert.deepEqual(d.users, []);
+  assert.equal(d.sheets[0].name, "Реєстр");
+  assert.equal(JSON.stringify(d).includes("refresh"), false);
+});

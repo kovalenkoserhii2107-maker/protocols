@@ -3,6 +3,7 @@ import { OAuth2Client } from "google-auth-library";
 import { encrypt, sign, verify, cookie } from "../../src/secrets.js";
 import { runtime, baseUrl } from "../../src/runtime.js";
 import { DRIVE_FULL } from "../../src/drive.js";
+import { viewRole } from "../../src/viewer.js";
 
 // Адреси Google-акаунтів, яким дозволено підключати Диск (через кому). Порожньо — нікому.
 export function allowedEmail(email, verified, list) {
@@ -18,6 +19,7 @@ export default async function (req, res) {
   if (!state || state !== cookie(req, "kp_state") || !verify(state, env.SESSION_SECRET)) { res.status(400).send("Сесія підключення застаріла. Почніть спочатку."); return; }
   const client = new OAuth2Client(env.GOOGLE_CLIENT_ID, env.GOOGLE_CLIENT_SECRET, `${baseUrl(req)}/api/oauth/callback`);
   const { tokens } = await client.getToken(code);
+  if (verify(state, env.SESSION_SECRET).m === "view") return viewLogin(req, res, client, tokens, env);
   if (!tokens.refresh_token) { res.status(400).send("Google не видав постійного доступу. Відкличте доступ застосунку в налаштуваннях Google-акаунта і підключіть ще раз."); return; }
   const ticket = await client.verifyIdToken({ idToken: tokens.id_token, audience: env.GOOGLE_CLIENT_ID });
   const payload = ticket.getPayload();
@@ -43,4 +45,23 @@ export default async function (req, res) {
     `kp_sess=${sess}; Path=/api; HttpOnly; Secure; SameSite=Lax; Max-Age=1800`,
   ]);
   res.redirect(302, "/connect.html#step=pick");
+}
+
+// Вхід в інтерфейс перегляду: лише перевірка адреси, токени Диска не чіпаємо.
+async function viewLogin(req, res, client, tokens, env) {
+  const ticket = await client.verifyIdToken({ idToken: tokens.id_token, audience: env.GOOGLE_CLIENT_ID });
+  const p = ticket.getPayload();
+  const { store } = runtime();
+  const role = p.email_verified === true ? await viewRole(p.email, env, store) : null;
+  if (!role) {
+    res.setHeader("Set-Cookie", `kp_state=; Path=/api/oauth; Max-Age=0`);
+    res.redirect(302, "/app/#denied=" + encodeURIComponent(p.email || ""));
+    return;
+  }
+  const sess = sign({ email: String(p.email).toLowerCase() }, env.SESSION_SECRET, 12 * 3600);
+  res.setHeader("Set-Cookie", [
+    `kp_state=; Path=/api/oauth; Max-Age=0`,
+    `kp_view=${sess}; Path=/api/view; HttpOnly; Secure; SameSite=Lax; Max-Age=${12 * 3600}`,
+  ]);
+  res.redirect(302, "/app/");
 }

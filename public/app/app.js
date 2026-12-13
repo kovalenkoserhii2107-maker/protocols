@@ -1,75 +1,36 @@
-// Інтерфейс журналу протоколів: перегляд, пошук, зведення; підключення Google Диска.
-// Змінює дані лише MCP-сервер (через чат з Claude). Інтерфейс змінює тільки список доступу (для власника).
-import { firebaseConfig, FIREBASE_SDK, backend } from "./config.js";
-import { demoData } from "./demo-data.js";
-
+// Інтерфейс журналу протоколів: перегляд, пошук, зведення, реєстри, завдання, зміни.
+// Лише перегляд. Дані змінює Claude у чаті секретаря. Вхід через Google, сесія — кука сервера.
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const ua = (iso) => (iso ? iso.slice(0, 10).split("-").reverse().join(".") : "");
+const ua = (iso) => (iso ? String(iso).slice(0, 10).split("-").reverse().join(".") : "");
 const label = (p) => `№ ${p.number}${p.suffix || ""} від ${ua(p.date)}`;
-const ORIGIN = { imported: "з Drive", created: "новий", from_extract: "з витягу" };
+const ORIGIN = { imported: "з Диска", created: "новий", from_extract: "з витягу" };
 const ROLE = { head: "голова", secretary: "секретар", member: "член кафедри", speaker: "доповідач", guest: "запрошений" };
+const safeUrl = (u) => (/^https:\/\//.test(String(u || "")) ? u : "");
 
-const state = { data: null, me: null, role: null, tab: "journal", filters: {}, fb: null };
-
-// ---------------- Дані ----------------
-async function loadFirebase() {
-  const [{ initializeApp }, auth, fs] = await Promise.all([
-    import(`${FIREBASE_SDK}/firebase-app.js`),
-    import(`${FIREBASE_SDK}/firebase-auth.js`),
-    import(`${FIREBASE_SDK}/firebase-firestore.js`),
-  ]);
-  const app = initializeApp(firebaseConfig);
-  return { auth, fs, authInst: auth.getAuth(app), db: fs.getFirestore(app) };
-}
-
-async function fetchAll() {
-  const { fs, db } = state.fb;
-  const names = ["protocols", "memos", "extracts", "documents", "tasks", "people", "audit"];
-  const snaps = await Promise.all(names.map((n) => fs.getDocs(fs.collection(db, n))));
-  const data = Object.fromEntries(names.map((n, i) => [n, snaps[i].docs.map((d) => ({ ...d.data(), id: d.id }))]));
-  data.users = state.role === "owner" ? (await fs.getDocs(fs.collection(db, "users"))).docs.map((d) => ({ ...d.data(), id: d.id })) : [];
-  const st = await fs.getDoc(fs.doc(db, "settings", "main"));
-  data.settings = st.exists() ? st.data() : {};
-  const drive = await fs.getDoc(fs.doc(db, "settings", "drive"));
-  data.drive = drive.exists() ? drive.data() : null; // лише стан підключення, без токенів
-  return data;
-}
+const state = { data: null, me: null, role: null, tab: "journal", filters: {} };
 
 function normalize(data) {
-  data.protocols = data.protocols.filter((p) => !p.deleted).sort((a, b) => b.date.localeCompare(a.date) || b.number - a.number);
-  data.audit = (data.audit || []).sort((a, b) => b.at.localeCompare(a.at));
+  data.protocols = (data.protocols || []).map((p) => ({ ...p, items: p.items || [] })).sort((a, b) => String(b.date).localeCompare(String(a.date)) || b.number - a.number);
+  for (const k of ["memos", "extracts", "documents", "tasks", "people", "audit", "users", "sheets"]) data[k] = data[k] || [];
+  data.memos.forEach((m) => (m.items = m.items || []));
   return data;
 }
 
 // ---------------- Вхід ----------------
 async function start() {
-  if (!firebaseConfig.apiKey) {
-    state.me = { email: "demo@example.com", displayName: "Демо" };
-    state.role = "owner";
-    state.data = normalize(demoData());
-    $("#who").innerHTML = `<span class="chip warn">демо-дані</span>`;
-    return showMain();
+  const denied = new URLSearchParams(location.hash.slice(1)).get("denied");
+  const r = await fetch("/api/view/data", { credentials: "same-origin", cache: "no-store" });
+  if (r.status === 401) {
+    $("#login").hidden = false;
+    if (denied !== null) $("#login-msg").textContent = `Акаунт ${denied || "Google"} не має доступу до журналу. Увійдіть іншим акаунтом або попросіть власника додати цей.`;
+    return;
   }
-  state.fb = await loadFirebase();
-  const { auth, fs, authInst, db } = state.fb;
-  $("#btn-login").onclick = () => auth.signInWithPopup(authInst, new auth.GoogleAuthProvider()).catch((e) => ($("#login-msg").textContent = e.message));
-  auth.onAuthStateChanged(authInst, async (user) => {
-    if (!user) { $("#main").hidden = true; $("#login").hidden = false; $("#who").textContent = ""; return; }
-    state.me = user;
-    $("#who").innerHTML = `<span>${esc(user.email)}</span><button id="btn-out">Вийти</button>`;
-    $("#btn-out").onclick = () => auth.signOut(authInst);
-    const u = await fs.getDoc(fs.doc(db, "users", user.email.toLowerCase())).catch(() => null);
-    if (!u?.exists()) {
-      $("#login").hidden = false; $("#main").hidden = true;
-      $("#login-msg").textContent = `Акаунт ${user.email} не має доступу. Попросіть власника журналу додати його.`;
-      return;
-    }
-    state.role = u.data().role;
-    state.data = normalize(await fetchAll());
-    showMain();
-  });
-  $("#login").hidden = false;
+  if (!r.ok) throw new Error(`сервер відповів ${r.status}`);
+  state.data = normalize(await r.json());
+  state.me = state.data.me; state.role = state.me.role;
+  $("#who").innerHTML = `<span>${esc(state.me.email)}</span><a class="btn" href="/api/view/logout">Вийти</a>`;
+  showMain();
 }
 
 function showMain() {
@@ -151,7 +112,7 @@ const views = {
 
   memos() {
     const d = state.data;
-    if (!d.memos.length) return `<div class="empty">Доповідних ще немає. Їх реєструє Claude, коли Татьяна надсилає доповідну в чат.</div>`;
+    if (!d.memos.length) return `<div class="empty">Доповідних ще немає. Їх реєструє Claude, коли секретар надсилає доповідну в чат.</div>`;
     const byId = new Map(d.protocols.map((p) => [p.id, p]));
     return d.memos.map((m) => `<div class="card"><h3>${esc(m.title)}${m.date ? ` від ${ua(m.date)}` : ""}</h3><table>
       ${m.items.map((mi) => `<tr><td>${esc(mi.text)}<div class="muted">${[mi.year, mi.expectedProtocolNumber ? `очікується в № ${mi.expectedProtocolNumber}` : ""].filter(Boolean).map(esc).join(", ")}</div></td>
@@ -162,7 +123,7 @@ const views = {
   extracts() {
     const d = state.data;
     if (!d.extracts.length) return `<div class="empty">Витягів ще немає.</div>`;
-    return `<div class="list">${d.extracts.sort((a, b) => b.date.localeCompare(a.date)).map((e) => `
+    return `<div class="list">${d.extracts.sort((a, b) => String(b.date).localeCompare(String(a.date))).map((e) => `
       <div class="row"><div><div class="t">Витяг з протоколу № ${esc(e.protocolNumber)}${esc(e.suffix || "")} від ${ua(e.date)}</div><div class="s">${esc(e.item?.title)}</div></div>
       <div class="chips">${e.protocolId ? `<span class="chip ok">протокол є</span>` : `<span class="chip bad">протоколу немає</span>`}</div></div>`).join("")}</div>`;
   },
@@ -171,21 +132,21 @@ const views = {
     const d = state.data;
     const KIND = { memo: "доповідна", extract: "витяг", incoming: "вхідний", protocol: "протокол" };
     return `${driveCard()}<div class="list">${d.documents.map((x) => `
-      <div class="row"><div><div class="t">${x.url ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a>` : esc(x.title)}</div><div class="s">${esc(KIND[x.kind] || x.kind)}${x.date ? ` · ${ua(x.date)}` : ""}</div></div></div>`).join("") || `<div class="empty">Документів ще немає.</div>`}</div>`;
+      <div class="row"><div><div class="t">${safeUrl(x.url) ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.title)}</a>` : esc(x.title)}</div><div class="s">${esc(KIND[x.kind] || x.kind)}${x.date ? ` · ${ua(x.date)}` : ""}</div></div></div>`).join("") || `<div class="empty">Документів ще немає.</div>`}</div>`;
   },
 
   tasks() {
     const d = state.data;
     const list = [...d.tasks].sort((a, b) => (a.status === b.status ? (a.due || "9").localeCompare(b.due || "9") : a.status === "open" ? -1 : 1));
     return `<div class="list">${list.map((t) => `<div class="row"><div><div class="t">${esc(t.title)}</div><div class="s">${esc(t.details)}${t.result ? ` · ${esc(t.result)}` : ""}</div></div>
-      <div class="chips">${t.due ? `<span class="chip">до ${ua(t.due)}</span>` : ""}<span class="chip ${t.status === "open" ? "warn" : "ok"}">${t.status === "open" ? "відкрите" : "виконане"}</span></div></div>`).join("") || `<div class="empty">Завдань немає. Татьяна ставить їх у чаті з Claude.</div>`}</div>`;
+      <div class="chips">${t.due ? `<span class="chip">до ${ua(t.due)}</span>` : ""}<span class="chip ${t.status === "open" ? "warn" : "ok"}">${t.status === "open" ? "відкрите" : "виконане"}</span></div></div>`).join("") || `<div class="empty">Завдань немає. Їх ставить секретар у чаті з Claude.</div>`}</div>`;
   },
 
   people() {
     const d = state.data;
-    return `<div class="card"><table><tr><th>ПІБ</th><th>Посада</th><th>Ролі</th></tr>${d.people.filter((p) => p.active !== false).sort((a, b) => a.fullName.localeCompare(b.fullName, "uk")).map((p) => `
+    return `<div class="card"><table><tr><th>ПІБ</th><th>Посада</th><th>Ролі</th></tr>${d.people.filter((p) => p.active !== false).sort((a, b) => String(a.fullName || "").localeCompare(String(b.fullName || ""), "uk")).map((p) => `
       <tr><td>${esc(p.fullName)}<div class="muted">${esc([p.degree, p.title].filter(Boolean).join(", "))}</div></td><td>${esc(p.position)}</td><td>${(p.roles || []).map((r) => `<span class="chip">${esc(ROLE[r] || r)}</span>`).join(" ")}</td></tr>`).join("")}</table>
-      <p class="muted">Довідник веде Claude у чаті Татьяни; звідси беруться голова, секретар і присутні.</p></div>`;
+      <p class="muted">Довідник веде Claude у чаті секретаря; звідси беруться голова, секретар і присутні.</p></div>`;
   },
 
   history() {
@@ -194,57 +155,23 @@ const views = {
 
   access() {
     if (state.role !== "owner") return "";
-    const d = state.data;
     const RL = { owner: "власник", editor: "редактор", viewer: "перегляд" };
-    return `<div class="card"><h3>Хто може входити</h3><table>${d.users.map((u) => `<tr><td>${esc(u.email)}</td><td>${esc(RL[u.role])}</td><td>${u.email !== state.me.email ? `<button data-remove="${esc(u.email)}">Забрати</button>` : ""}</td></tr>`).join("")}</table>
-      <form class="inline" id="add-user"><input name="email" type="email" required placeholder="email Google-акаунта"><select name="role"><option value="viewer">перегляд</option><option value="editor">редактор</option><option value="owner">власник</option></select><button class="primary">Надати доступ</button></form></div>`;
+    return `<div class="card"><h3>Хто ще може входити</h3><table>${state.data.users.map((u) => `<tr><td>${esc(u.email)}</td><td>${esc(RL[u.role] || u.role)}</td></tr>`).join("") || `<tr><td class="muted">Крім власників, нікого.</td></tr>`}</table>
+      <p class="muted">Доступ додає або забирає Claude у чаті секретаря.</p></div>`;
+  },
+
+  registers() {
+    const d = state.data;
+    return `<div class="card"><h3>Реєстри в Google Таблицях</h3>${d.sheetsError ? `<p class="muted">${esc(d.sheetsError)}</p>` : ""}
+      <div class="list">${d.sheets.map((x) => `<div class="row"><div><div class="t">${safeUrl(x.url) ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(x.name)}</a>` : esc(x.name)}</div><div class="s">змінено ${ua(x.modifiedTime)}</div></div></div>`).join("") || `<div class="empty">Таблиць на Диску не знайдено.</div>`}</div></div>`;
   },
 };
 
 function driveCard() {
   const dr = state.data.drive;
-  const ready = backend.url && backend.googleClientId;
   return `<div class="card"><h3>Google Диск</h3>
-    ${dr?.connected ? `<p>Підключено: ${esc(dr.email)}. Обрано ${dr.selectedCount ?? 0} файлів і папок.</p>` : `<p>Диск ще не підключено. Підключіть Google-акаунт, у якому лежить папка з протоколами, і виберіть протоколи, доповідні та витяги.</p>`}
-    ${state.role === "owner" ? `<button class="primary" id="btn-drive" ${ready ? "" : "disabled"}>${dr?.connected ? "Вибрати ще файли" : "Підключити Google Диск"}</button>${ready ? "" : `<p class="muted">Стане доступним після розгортання серверної частини.</p>`}` : ""}</div>`;
-}
-
-// ---------------- Підключення Диска ----------------
-// Одна згода Татьяни працює і для інтерфейсу, і для MCP-сервера:
-// інтерфейс отримує одноразовий код (offline access) і передає його серверу, сервер міняє його
-// на refresh token і зберігає в приватному бекенді. У браузері й у репозиторії токенів немає.
-// Область доступу — drive.file: сервер бачить лише вибрані в Picker файли й ті, що створив сам.
-const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
-const loadScript = (src) => new Promise((ok, fail) => { const s = document.createElement("script"); s.src = src; s.onload = ok; s.onerror = fail; document.head.append(s); });
-
-async function connectDrive() {
-  await loadScript("https://accounts.google.com/gsi/client");
-  const idToken = await state.me.getIdToken();
-  const code = await new Promise((resolve, reject) => {
-    google.accounts.oauth2.initCodeClient({
-      client_id: backend.googleClientId, scope: DRIVE_SCOPE, ux_mode: "popup",
-      callback: (r) => (r.code ? resolve(r.code) : reject(new Error(r.error || "Скасовано"))),
-    }).requestCode();
-  });
-  const res = await fetch(`${backend.url}/drive/connect`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` }, body: JSON.stringify({ code }) });
-  if (!res.ok) throw new Error(await res.text());
-  const { pickerToken } = await res.json(); // короткочасний access token лише для Picker
-  await pickFiles(pickerToken, idToken);
-}
-
-async function pickFiles(accessToken, idToken) {
-  await loadScript("https://apis.google.com/js/api.js");
-  await new Promise((ok) => gapi.load("picker", ok));
-  const view = new google.picker.DocsView().setIncludeFolders(true).setSelectFolderEnabled(true).setMode(google.picker.DocsViewMode.LIST);
-  new google.picker.PickerBuilder()
-    .addView(view).enableFeature(google.picker.Feature.MULTISELECT_ENABLED)
-    .setOAuthToken(accessToken).setDeveloperKey(firebaseConfig.apiKey).setAppId(backend.googleProjectNumber)
-    .setLocale("uk").setTitle("Виберіть протоколи, доповідні, витяги")
-    .setCallback(async (d) => {
-      if (d.action !== google.picker.Action.PICKED) return;
-      await fetch(`${backend.url}/drive/selected`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${idToken}` }, body: JSON.stringify({ files: d.docs.map((x) => ({ id: x.id, name: x.name, mimeType: x.mimeType })) }) });
-      state.data = normalize(await fetchAll()); render();
-    }).build().setVisible(true);
+    ${dr?.connected ? `<p>Підключено: ${esc(dr.email)}${dr.scope === "drive" ? ", доступ до всього Диска" : ""}${dr.connectedAt ? ` (з ${ua(dr.connectedAt)})` : ""}.</p>` : `<p>Диск ще не підключено.</p>`}
+    <p class="muted">Підключення Диска: <a href="/connect">сторінка підключення</a>.</p></div>`;
 }
 
 // ---------------- Перегляд протоколу ----------------
@@ -255,7 +182,7 @@ function openProtocol(id) {
   $("#protocol-body").innerHTML = `<div class="doc">
     <h3>ПРОТОКОЛ ${esc(label(p))}</h3><p class="muted" style="text-align:center">${esc(p.title)} · ${esc(p.year)}</p>
     ${p.dirty ? `<p class="chip warn">Є правки, ще не записані в Drive</p>` : ""}
-    ${p.driveUrl ? `<p><a href="${esc(p.driveUrl)}" target="_blank" rel="noopener">Відкрити документ у Google Диску</a></p>` : ""}
+    ${safeUrl(p.driveUrl) ? `<p><a href="${esc(p.driveUrl)}" target="_blank" rel="noopener">Відкрити документ у Google Диску</a></p>` : ""}
     ${a.present?.length ? `<p><span class="lbl">Присутні:</span> ${esc(a.present.join(", "))}</p>` : ""}
     ${a.absent?.length ? `<p><span class="lbl">Відсутні:</span> ${esc(a.absent.join(", "))}</p>` : ""}
     <p class="lbl">Порядок денний</p><ol>${p.items.map((it) => `<li>${esc(it.title)}</li>`).join("")}</ol>
@@ -280,22 +207,6 @@ function render() {
 
 function bind() {
   $("#view").querySelectorAll("[data-open]").forEach((b) => (b.onclick = () => openProtocol(b.dataset.open)));
-  const drive = $("#btn-drive");
-  if (drive) drive.onclick = () => connectDrive().catch((e) => alert(`Не вдалося підключити Диск: ${e.message}`));
-  const add = $("#add-user");
-  if (add) add.onsubmit = async (e) => {
-    e.preventDefault();
-    const email = add.email.value.trim().toLowerCase(), role = add.role.value;
-    if (state.fb) await state.fb.fs.setDoc(state.fb.fs.doc(state.fb.db, "users", email), { email, role, addedAt: new Date().toISOString(), addedBy: state.me.email });
-    state.data.users = state.data.users.filter((u) => u.email !== email).concat({ email, role });
-    render();
-  };
-  $("#view").querySelectorAll("[data-remove]").forEach((b) => (b.onclick = async () => {
-    if (!confirm(`Забрати доступ у ${b.dataset.remove}?`)) return;
-    if (state.fb) await state.fb.fs.deleteDoc(state.fb.fs.doc(state.fb.db, "users", b.dataset.remove));
-    state.data.users = state.data.users.filter((u) => u.email !== b.dataset.remove);
-    render();
-  }));
 }
 
 function groupBy(list, key) {
@@ -304,4 +215,4 @@ function groupBy(list, key) {
   return m;
 }
 
-start().catch((e) => { $("#view").innerHTML = `<div class="card">Помилка запуску: ${esc(e.message)}</div>`; });
+start().catch((e) => { $("#main").hidden = false; $("#view").innerHTML = `<div class="card">Не вдалося завантажити журнал: ${esc(e.message)}</div>`; });
