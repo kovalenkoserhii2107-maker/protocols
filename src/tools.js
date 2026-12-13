@@ -70,9 +70,8 @@ export function buildServer({ store, drive, actor }) {
       return fail(e);
     }
   });
-  // drive.file: журнал бачить лише файли, які створив сам або які секретар вибрала на сторінці підключення.
-  // Файл, створений конектором Google Drive у Claude чи вручну, для журналу не існує — Drive відповідає 404.
-  const NO_ACCESS = "Журнал не має доступу до цього файлу (Drive 404). Так буває, коли файл створено не журналом, а конектором Google Drive у Claude або вручну: журнал бачить лише свої файли і ті, що секретар вибрала на сторінці підключення Диска. Що зробити: 1) секретар відкриває сторінку підключення (protocols-murex.vercel.app/connect), входить через Google і в кроці «Протоколи, витяги, доповідні» вибирає ці файли — тоді журнал зможе їх читати й правити, нових копій не буде; або 2) Claude читає файл своїм конектором і передає його в drive_upload як base64 .docx, а потім protocol_update ставить новий driveFileId (з'явиться ще одна копія). Не створюй копії протоколів своїм конектором, якщо їх потім треба правити через журнал.";
+  // Зі старою згодою drive.file журнал бачив лише свої файли; з повним доступом 404 означає видалений або чужий файл.
+  const NO_ACCESS = "Журнал не бачить цей файл (Drive 404). Якщо секретар ще не підключила повний доступ до Диска, журнал бачить лише свої файли: їй треба відкрити сторінку підключення (protocols-murex.vercel.app/connect), натиснути «Увійти через Google» і дозволити доступ до Диска (крок 3 з адресою для Claude не натискати), а потім повторити дію. Якщо повний доступ уже є, файл видалено, він у кошику або належить іншому акаунту Google: звір driveFileId протоколу з файлом на Диску і за потреби виправ через protocol_update.";
   const withAccess = async (fn) => { try { return await fn(); } catch (e) { if (e?.status === 404) throw new JournalError(NO_ACCESS); throw e; } };
   const needDrive = () => { if (!drive) throw new JournalError("Google Drive ще не підключено до сервера (див. README, «Доступ до Drive»)."); return drive; };
 
@@ -406,7 +405,7 @@ export function buildServer({ store, drive, actor }) {
   // ---------- Google Drive ----------
   tool("drive_list", {
     title: "Файли в Drive",
-    description: "Файли кафедри, до яких журнал має доступ (вибрані секретарем при підключенні Диска і створені журналом). Позначає, які вже проіндексовано (indexed). Якщо потрібного файлу немає, секретарю треба вибрати його на сторінці підключення Диска.",
+    description: "Файли в папці журналу (або в іншій папці за folderId) на Диску секретаря. Позначає, які вже проіндексовано (indexed). Якщо потрібного файлу не видно, секретарю треба заново підключити Диск на сторінці підключення і дозволити доступ до Диска.",
     inputSchema: { folderId: z.string().optional(), query: z.string().optional().describe("Частина назви файлу"), pageToken: z.string().optional() },
     annotations: { ...ro, openWorldHint: true },
   }, async (a) => {
@@ -414,7 +413,7 @@ export function buildServer({ store, drive, actor }) {
     const st = await j.settings();
     const folder = a.folderId || st.driveFolderId;
     const known = new Set([...(await j.list()).map((p) => p.driveFileId), ...(await j.listDocuments()).map((x) => x.fileId)].filter(Boolean));
-    // З областю drive.file Drive показує лише файли, які секретар вибрала в Picker, і створені журналом.
+    // З повним доступом (drive) видно всі файли папки; зі старою згодою drive.file — лише вибрані й створені журналом.
     const res = folder ? await d.list(folder, a) : { files: [] };
     const seen = new Set(res.files.map((f) => f.id));
     const selected = (await store.list("drive_selection")).filter((f) => !seen.has(f.id) && (!a.query || f.name.toLowerCase().includes(a.query.toLowerCase())));

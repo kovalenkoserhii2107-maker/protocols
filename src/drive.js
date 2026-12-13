@@ -1,7 +1,8 @@
 // Google Drive: документи живуть тут, у базі лише індекс і посилання.
 // Доступ від імені Татьяни: одна згода на сторінці /connect, refresh token зберігається
 // зашифрованим у приватному сховищі (Redis), ніколи не в браузері й не в репозиторії.
-// Область — drive.file: сервер бачить лише файли, які Татьяна вибрала в Google Picker, і ті, що створив сам.
+// Область — drive (з 13.12.2026, за рішенням Сергія): журнал бачить увесь Диск секретаря, зокрема копії,
+// створені іншими застосунками (конектором Google Drive у Claude, вручну). Раніше було drive.file.
 import { OAuth2Client } from "google-auth-library";
 import mammoth from "mammoth";
 
@@ -13,7 +14,8 @@ export const MIME = {
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 };
 
-export const DRIVE_SCOPES = ["https://www.googleapis.com/auth/drive.file", "openid", "email"];
+export const DRIVE_FULL = "https://www.googleapis.com/auth/drive";
+export const DRIVE_SCOPES = [DRIVE_FULL, "openid", "email"];
 
 // getRefreshToken: async () => рядок або null, коли Диск ще не підключено.
 export function createDrive({ clientId, clientSecret, getRefreshToken } = {}) {

@@ -14,7 +14,7 @@ MCP-сервер, через який секретар кафедри веде �
 ```
 
 - **Документи — у Google Диску**, це джерело правди. У Redis — індекс: номер, дата, навчальний рік, порядок денний, присутні, підписи, посилання на файл.
-- **Доступ до Диска** — одна згода Татьяни на сторінці `/connect`. Область `drive.file`: журнал бачить тільки файли, які вона вибрала в Google Picker, і ті, що створив сам. Refresh token шифрується (AES-256-GCM) і лежить у Redis, не в браузері й не в репозиторії.
+- **Доступ до Диска** — одна згода Татьяни на сторінці `/connect`. Область `drive` (з 13.12.2026): журнал бачить увесь її Диск, тож може правити й копії, створені іншими застосунками. Refresh token шифрується (AES-256-GCM) і лежить у Redis, не в браузері й не в репозиторії.
 - **Доступ до MCP** — секретний ключ у шляху: `https://<проєкт>.vercel.app/mcp/<ключ>`. У кожної людини свій ключ (`MCP_TOKENS`), її ім'я пишеться в журнал змін.
 
 ## Як працюють правки
@@ -71,7 +71,7 @@ MCP-сервер, через який секретар кафедри веде �
 ### 1. Google Cloud (робить власник)
 1. https://console.cloud.google.com → новий проєкт «kafedra-protokoly».
 2. **APIs & Services → Library**: увімкнути **Google Drive API** і **Google Picker API**.
-3. **OAuth consent screen**: External, назва «Журнал протоколів», область `.../auth/drive.file`. Перевести в **In production** (для `drive.file` перевірка Google не потрібна; у режимі Testing доступ злітає через 7 днів).
+3. **OAuth consent screen**: External, назва «Журнал протоколів», область `.../auth/drive`. Перевести в **In production** (у режимі Testing доступ злітає через 7 днів). `drive` — обмежена область: без перевірки Google показує попередження «застосунок не перевірено», його можна пройти через «Додатково» (до 100 користувачів).
 4. **Credentials → Create credentials → OAuth client ID** → Web application. Authorized redirect URI: `https://<проєкт>.vercel.app/api/oauth/callback`. Authorized JavaScript origin: `https://<проєкт>.vercel.app`. Зберегти Client ID і Client secret.
 5. **Credentials → API key**: обмежити Google Picker API і доменом `<проєкт>.vercel.app`.
 6. Номер проєкту (Project number) — на головній сторінці проєкту.

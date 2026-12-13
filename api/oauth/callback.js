@@ -2,6 +2,7 @@
 import { OAuth2Client } from "google-auth-library";
 import { encrypt, sign, verify, cookie } from "../../src/secrets.js";
 import { runtime, baseUrl } from "../../src/runtime.js";
+import { DRIVE_FULL } from "../../src/drive.js";
 
 // Адреси Google-акаунтів, яким дозволено підключати Диск (через кому). Порожньо — нікому.
 export function allowedEmail(email, verified, list) {
@@ -27,9 +28,15 @@ export default async function (req, res) {
     res.status(403).send("Цей акаунт Google не має доступу до журналу. Увійдіть з тією адресою, яку вам дали для журналу.");
     return;
   }
+  // Google дозволяє зняти галочку з окремого дозволу. Без повного доступу до Диска старий токен не замінюємо.
+  if (!String(tokens.scope || "").split(" ").includes(DRIVE_FULL)) {
+    res.setHeader("Set-Cookie", `kp_state=; Path=/api/oauth; Max-Age=0`);
+    res.redirect(302, "/connect.html#error=" + encodeURIComponent("Не надано доступ до Google Диска. Натисніть «Увійти через Google» ще раз і на екрані Google поставте галочку біля доступу до Диска."));
+    return;
+  }
   const { store } = runtime();
   await store.setSecret("drive_refresh_token", encrypt(tokens.refresh_token, env.TOKEN_ENC_KEY));
-  await store.put("settings", "drive", { id: "drive", connected: true, email, connectedAt: new Date().toISOString() });
+  await store.put("settings", "drive", { id: "drive", connected: true, email, scope: "drive", connectedAt: new Date().toISOString() });
   const sess = sign({ email }, env.SESSION_SECRET, 1800);
   res.setHeader("Set-Cookie", [
     `kp_state=; Path=/api/oauth; Max-Age=0`,
