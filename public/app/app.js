@@ -20,7 +20,8 @@ function normalize(data) {
 // ---------------- Вхід ----------------
 async function start() {
   const denied = new URLSearchParams(location.hash.slice(1)).get("denied");
-  const r = await fetch("/api/view/data", { credentials: "same-origin", cache: "no-store" });
+  const demo = new URLSearchParams(location.search).has("demo");
+  const r = await fetch(demo ? "/app/demo.json" : "/api/view/data", { credentials: "same-origin", cache: "no-store" });
   if (r.status === 401) {
     $("#login").hidden = false;
     if (denied !== null) $("#login-msg").textContent = `Акаунт ${denied || "Google"} не має доступу до журналу. Увійдіть іншим акаунтом або попросіть власника додати цей.`;
@@ -29,7 +30,7 @@ async function start() {
   if (!r.ok) throw new Error(`сервер відповів ${r.status}`);
   state.data = normalize(await r.json());
   state.me = state.data.me; state.role = state.me.role;
-  $("#who").innerHTML = `<span>${esc(state.me.email)}</span><a class="btn" href="/api/view/logout">Вийти</a>`;
+  $("#who").innerHTML = state.data.demo ? `<span class="chip warn">демо-дані</span>` : `<span class="email">${esc(state.me.email)}</span><a class="btn" href="/api/view/logout">Вийти</a>`;
   showMain();
 }
 
@@ -214,5 +215,25 @@ function groupBy(list, key) {
   for (const x of list) { const k = key(x); if (!m.has(k)) m.set(k, []); m.get(k).push(x); }
   return m;
 }
+
+// ---------------- Встановлення як застосунок ----------------
+const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+if (standalone) document.documentElement.classList.add("standalone");
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/app/sw.js", { scope: "/app/" }).catch(() => {});
+let installEvent = null;
+addEventListener("beforeinstallprompt", (e) => {
+  e.preventDefault(); installEvent = e;
+  const b = $("#btn-install"); b.hidden = false;
+  b.onclick = async () => { b.hidden = true; await installEvent.prompt(); installEvent = null; };
+});
+addEventListener("appinstalled", () => { $("#btn-install").hidden = true; });
+(function iosHint() {
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (!ios || standalone || localStorage.getItem("kp-ios-hint") === "off") return;
+  const box = $("#install-hint");
+  box.innerHTML = `<p>Щоб журнал відкривався як застосунок: натисніть <b>Поділитися</b> внизу Safari, потім <b>На екран «Додому»</b>.</p><button id="hint-off">Зрозуміло</button>`;
+  box.hidden = false;
+  $("#hint-off").onclick = () => { localStorage.setItem("kp-ios-hint", "off"); box.hidden = true; };
+})();
 
 start().catch((e) => { $("#main").hidden = false; $("#view").innerHTML = `<div class="card">Не вдалося завантажити журнал: ${esc(e.message)}</div>`; });

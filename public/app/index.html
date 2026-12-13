@@ -5,16 +5,27 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#1f3a5f">
+  <meta name="color-scheme" content="light dark">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Протоколи">
+  <meta name="application-name" content="Протоколи">
   <title>Журнал протоколів кафедри</title>
+  <link rel="manifest" href="/app/manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="32x32" href="/app/icons/favicon-32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="/app/icons/favicon-16.png">
+  <link rel="apple-touch-icon" href="/app/icons/apple-touch-icon.png">
   <link rel="stylesheet" href="/app/styles.css">
 </head>
 <body>
   <header class="top">
-    <div class="brand">Журнал протоколів</div>
-    <div id="who" class="who"></div>
+    <div class="brand"><img src="/app/icons/favicon-32.png" alt="" width="22" height="22">Журнал протоколів</div>
+    <div class="who"><button id="btn-install" hidden>Встановити</button><span id="who" class="who"></span></div>
   </header>
 
   <main id="app">
+    <section id="install-hint" class="card hint" hidden></section>
     <section id="login" class="card center" hidden>
       <h1>Журнал протоколів кафедри</h1>
       <p>Увійдіть через Google-акаунт, якому надано доступ.</p>
