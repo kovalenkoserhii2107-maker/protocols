@@ -8,9 +8,12 @@ import mammoth from "mammoth";
 
 const API = "https://www.googleapis.com/drive/v3";
 const UPLOAD = "https://www.googleapis.com/upload/drive/v3";
+const SHEETS = "https://sheets.googleapis.com/v4/spreadsheets";
 export const MIME = {
   doc: "application/vnd.google-apps.document",
   folder: "application/vnd.google-apps.folder",
+  sheet: "application/vnd.google-apps.spreadsheet",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
 };
 
@@ -115,15 +118,16 @@ export function createDrive({ clientId, clientSecret, getRefreshToken } = {}) {
       return Buffer.from(await (await call(`${API}/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`)).arrayBuffer());
     },
     // Копія файлу в тій самій папці (для пробного запису).
-    async copy(fileId, name, parentId) {
+    // convertTo: MIME Google-формату, щоб копія .docx/.xlsx стала Google Doc/Sheet (оригінал не змінюється).
+    async copy(fileId, name, parentId, convertTo) {
       const res = await call(`${API}/files/${encodeURIComponent(fileId)}/copy?supportsAllDrives=true&fields=${fields}`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, ...(parentId ? { parents: [parentId] } : {}) }),
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...(name ? { name } : {}), ...(parentId ? { parents: [parentId] } : {}), ...(convertTo ? { mimeType: convertTo } : {}) }),
       });
       return res.json();
     },
     // Новий файл .docx у папці.
     async createDocx(folderId, name, buffer) {
-      return multipart("POST", `${UPLOAD}/files?uploadType=multipart&supportsAllDrives=true&fields=${fields}`, { name, parents: [folderId], mimeType: MIME.docx }, buffer);
+      return multipart("POST", `${UPLOAD}/files?uploadType=multipart&supportsAllDrives=true&fields=${fields}`, { name, ...(folderId ? { parents: [folderId] } : {}), mimeType: MIME.docx }, buffer);
     },
     // Нова редакція наявного файлу. Drive зберігає попередні редакції, тож це можна відкотити.
     // Якщо файл — Google Doc, Drive конвертує .docx у нього (оформлення береться з шаблону).
@@ -139,8 +143,30 @@ export function createDrive({ clientId, clientSecret, getRefreshToken } = {}) {
       const meta = { name, parents: [folderId], ...(keep ? { mimeType: MIME.docx } : { mimeType: MIME.doc }) };
       return multipart("POST", `${UPLOAD}/files?uploadType=multipart&supportsAllDrives=true&fields=${fields}`, meta, buffer, keep ? MIME.docx : (sourceMime || "application/octet-stream"));
     },
+    // Нова Google Таблиця; rows — масив рядків, Drive конвертує CSV.
+    async createSheet(folderId, name, rows = []) {
+      const csv = rows.map((r) => r.map((c) => { const v = c == null ? "" : String(c); return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; }).join(",")).join("\n");
+      return multipart("POST", `${UPLOAD}/files?uploadType=multipart&supportsAllDrives=true&fields=${fields}`, { name, ...(folderId ? { parents: [folderId] } : {}), mimeType: MIME.sheet }, Buffer.from(csv || " ", "utf8"), "text/csv; charset=UTF-8");
+    },
+    // Google Таблиці (Sheets API, той самий доступ drive).
+    async sheetInfo(id) {
+      return (await call(`${SHEETS}/${encodeURIComponent(id)}?fields=properties.title,sheets.properties(sheetId,title,gridProperties(rowCount,columnCount))`)).json();
+    },
+    async sheetGet(id, range) {
+      return (await call(`${SHEETS}/${encodeURIComponent(id)}/values/${encodeURIComponent(range)}?valueRenderOption=FORMATTED_VALUE`)).json();
+    },
+    async sheetSet(id, range, values) {
+      return (await call(`${SHEETS}/${encodeURIComponent(id)}/values/${encodeURIComponent(range)}?valueInputOption=USER_ENTERED`, {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ range, majorDimension: "ROWS", values }),
+      })).json();
+    },
+    async sheetAppend(id, range, values) {
+      return (await call(`${SHEETS}/${encodeURIComponent(id)}/values/${encodeURIComponent(range)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ majorDimension: "ROWS", values }),
+      })).json();
+    },
     async createDoc(folderId, name, text) {
-      return multipart("POST", `${UPLOAD}/files?uploadType=multipart&supportsAllDrives=true&fields=${fields}`, { name, parents: [folderId], mimeType: MIME.doc }, Buffer.from(text, "utf8"), "text/plain; charset=UTF-8");
+      return multipart("POST", `${UPLOAD}/files?uploadType=multipart&supportsAllDrives=true&fields=${fields}`, { name, ...(folderId ? { parents: [folderId] } : {}), mimeType: MIME.doc }, Buffer.from(text, "utf8"), "text/plain; charset=UTF-8");
     },
   };
 

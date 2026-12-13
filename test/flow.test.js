@@ -250,3 +250,47 @@ test("прямі правки будь-якого документа: пошук
   assert.equal(mv.name, "Протокол 21 2026");
   assert.ok(files.has("x1") && files.has("g1"), "файли не видалено");
 });
+
+test("папки, файли, копії й Google Таблиці-реєстри: прев'ю, запис після «так», .xlsx через копію", async () => {
+  const drive = fakeDrive();
+  const SHEET = "application/vnd.google-apps.spreadsheet", XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  const files = drive.files;
+  let n = 200;
+  const grid = [["№", "Дата", "Тема"], ["1", "12.01.2026", "Звіт"]];
+  files.set("s1", { id: "s1", name: "Реєстр", mimeType: SHEET, webViewLink: "https://drive.example/s1", parents: ["root"] });
+  files.set("x1", { id: "x1", name: "Старий реєстр.xlsx", mimeType: XLSX, webViewLink: "https://drive.example/x1", parents: ["root"] });
+  const calls = [];
+  Object.assign(drive, {
+    async meta(id) { const f = files.get(id); return { id, name: f.name, mimeType: f.mimeType, webViewLink: f.webViewLink, parents: f.parents }; },
+    async createFolder(name, parentId) { const id = `fold${++n}`; files.set(id, { id, name, mimeType: "application/vnd.google-apps.folder", parents: [parentId || "root"] }); return { id, name }; },
+    async createSheet(folderId, name, rows) { const id = `sh${++n}`; files.set(id, { id, name, mimeType: SHEET, rows }); return { id, name, mimeType: SHEET }; },
+    async copy(id, name, parentId, convertTo) { const f = files.get(id); const cid = `c${++n}`; files.set(cid, { ...f, id: cid, name, mimeType: convertTo || f.mimeType }); return { id: cid, name, mimeType: convertTo || f.mimeType }; },
+    async sheetInfo() { return { sheets: [{ properties: { title: "Аркуш1", gridProperties: { rowCount: 1000, columnCount: 26 } } }] }; },
+    async sheetGet(id, range) { calls.push(["get", range]); return { range, values: range.includes("B2") ? [["12.01.2026"]] : grid }; },
+    async sheetSet(id, range, values) { calls.push(["set", range, values]); return { updatedRange: range, updatedCells: 1 }; },
+    async sheetAppend(id, range, values) { calls.push(["append", range, values]); return { updates: { updatedRange: "Аркуш1!A3:C3", updatedRows: 1 } }; },
+  });
+  const { call } = await connect(drive);
+  const folder = await call("drive_create_folder", { name: "Реєстри 2026" });
+  assert.ok(folder.folderId);
+  const sh = await call("drive_create_file", { name: "Новий реєстр", kind: "google_sheet", folderId: folder.folderId, rows: [["№", "Дата"]] });
+  assert.equal(sh.mimeType, SHEET);
+  const r = await call("sheet_read", { fileId: "s1" });
+  assert.equal(r.sheets[0].title, "Аркуш1");
+  assert.equal(r.values[1][2], "Звіт");
+  const x = await call("sheet_read", { fileId: "x1" });
+  assert.match(x.error, /drive_copy/);
+  const conv = await call("drive_copy", { fileId: "x1", convertToGoogle: true });
+  assert.equal(conv.mimeType, SHEET);
+  const pv = await call("sheet_update", { fileId: "s1", range: "Аркуш1!B2", values: [["13.01.2026"]], mode: "preview" });
+  assert.equal(pv.written, false);
+  assert.equal(pv.changes[0].before, "12.01.2026");
+  assert.ok(!calls.some((c) => c[0] === "set"));
+  const no = await call("sheet_update", { fileId: "s1", range: "Аркуш1!B2", values: [["13.01.2026"]], mode: "write" });
+  assert.match(no.error, /confirmed/);
+  const ok = await call("sheet_update", { fileId: "s1", range: "Аркуш1!B2", values: [["13.01.2026"]], mode: "write", confirmed: true });
+  assert.equal(ok.written, true);
+  const ap = await call("sheet_append", { fileId: "s1", range: "Аркуш1", rows: [["2", "20.01.2026", "План"]], mode: "write", confirmed: true });
+  assert.equal(ap.updatedRows, 1);
+  assert.equal(files.has("x1") && files.has("s1"), true);
+});

@@ -26,6 +26,7 @@ export const INSTRUCTIONS = `
 9. Людей (голова, секретар, члени кафедри, доповідачі) бери з довідника people_list, а не шукай щоразу. Нову людину додай через person_upsert після підтвердження секретаря.
 10. Доручення секретаря, які не можна виконати одразу, записуй через task_create.
 11. Прямі правки документів. Журнал має доступ до всього Диску секретаря. Будь-який документ (.docx або Google Docs) — протокол, копію, витяг, доповідну — можна знайти (drive_search), прочитати (drive_read, doc_paragraphs) і точково виправити (doc_edit): вставити абзац з оформленням сусіднього (like) або замінити фрагмент тексту (replaceIn). Порядок завжди такий: doc_edit mode=preview → показати секретарю «було / стане» → після «так» mode=test_copy → вона дивиться копію → після «так» mode=write з тими самими ops. Пробні копії лежать у папці «Тестові копії журналу», їх можна видалити вручну. Нічого не видаляй. Журнал тепер лише список протоколів: зміст правиться в самому документі; якщо після правки змінилися номер, дата чи файл, онови запис у журналі через protocol_update.
+12. Усе інше на Диску. Папки: drive_create_folder; нові файли (Google Doc, .docx, Google Таблиця): drive_create_file; копії й перетворення .docx/.xlsx на Google-формат: drive_copy; перейменування й перенесення: drive_file_update. Реєстри в Google Таблицях: sheet_read, sheet_update і sheet_append — спершу mode=preview і показати секретарю, після її «так» mode=write. Видаляти файли журнал не вміє; якщо щось треба прибрати, скажи секретарю, що це вона робить сама в Google Диску.
 `.trim();
 
 const ro = { readOnlyHint: true, openWorldHint: false };
@@ -464,11 +465,11 @@ export function buildServer({ store, drive, actor }) {
     description: "Шукає файли на всьому Диску секретаря, не лише в папці журналу: за частиною назви (name), за текстом усередині (fullText), у папці (folderId), за типом (kind). Повертає fileId для drive_read, doc_paragraphs і doc_edit.",
     inputSchema: {
       name: z.string().optional(), fullText: z.string().optional(), folderId: z.string().optional(),
-      kind: z.enum(["docx", "google_doc", "folder", "pdf"]).optional(), pageToken: z.string().optional(),
+      kind: z.enum(["docx", "google_doc", "folder", "pdf", "google_sheet", "xlsx"]).optional(), pageToken: z.string().optional(),
     },
     annotations: { ...ro, openWorldHint: true },
   }, async (a) => {
-    const mime = { docx: MIME.docx, google_doc: MIME.doc, folder: MIME.folder, pdf: "application/pdf" }[a.kind];
+    const mime = { docx: MIME.docx, google_doc: MIME.doc, folder: MIME.folder, pdf: "application/pdf", google_sheet: MIME.sheet, xlsx: MIME.xlsx }[a.kind];
     const res = await needDrive().search({ ...a, mimeType: mime });
     const known = new Map((await j.list()).filter((p) => p.driveFileId).map((p) => [p.driveFileId, protocolLabel(p)]));
     return { files: res.files.map((f) => ({ ...f, protocol: known.get(f.id) ?? null })), nextPageToken: res.nextPageToken ?? null };
@@ -489,6 +490,106 @@ export function buildServer({ store, drive, actor }) {
     const m = await withAccess(() => d.meta(a.fileId));
     const f = await d.updateMeta(a.fileId, { name: a.name, ...(a.moveTo ? { addParent: a.moveTo, removeParent: (m.parents || []).join(",") || undefined } : {}) });
     return { fileId: f.id, name: f.name, url: f.webViewLink, parents: f.parents };
+  });
+
+  tool("drive_create_folder", {
+    title: "Нова папка",
+    description: "Створює папку на Диску секретаря: у корені «Мого диска» або в іншій папці (parentId).",
+    inputSchema: { name: z.string(), parentId: z.string().optional() },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  }, async (a) => {
+    const f = await needDrive().createFolder(a.name, a.parentId);
+    return { folderId: f.id, name: f.name, url: f.webViewLink };
+  });
+
+  tool("drive_create_file", {
+    title: "Новий файл",
+    description: "Створює новий файл у будь-якій папці Диска (без реєстрації в журналі; протоколи, витяги й доповідні краще додавати через drive_upload): google_doc з тексту, docx з base64, google_sheet з рядків (rows — масив рядків таблиці, перший — заголовки). Наявні файли не змінюються.",
+    inputSchema: {
+      name: z.string(), folderId: z.string().optional(),
+      kind: z.enum(["google_doc", "docx", "google_sheet"]),
+      text: z.string().optional(), base64: z.string().optional(),
+      rows: z.array(z.array(z.union([z.string(), z.number(), z.boolean(), z.null()]))).optional(),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  }, async (a) => {
+    const d = needDrive();
+    let f;
+    if (a.kind === "google_doc") f = await d.createDoc(a.folderId, a.name, a.text ?? "");
+    else if (a.kind === "docx") { if (!a.base64) throw new JournalError("Для docx потрібен base64."); f = await d.createDocx(a.folderId, a.name.endsWith(".docx") ? a.name : `${a.name}.docx`, Buffer.from(a.base64, "base64")); }
+    else f = await d.createSheet(a.folderId, a.name, a.rows ?? []);
+    return { fileId: f.id, name: f.name, url: f.webViewLink, mimeType: f.mimeType };
+  });
+
+  tool("drive_copy", {
+    title: "Копія файлу",
+    description: "Робить копію будь-якого файлу (у тій самій або іншій папці). convertToGoogle=true перетворює копію .docx на Google Doc, а .xlsx — на Google Таблицю (оригінал не змінюється); так .xlsx-реєстр можна читати й правити через sheet_*.",
+    inputSchema: { fileId: z.string(), name: z.string().optional(), folderId: z.string().optional(), convertToGoogle: z.boolean().optional() },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  }, async (a) => {
+    const d = needDrive();
+    const m = await withAccess(() => d.meta(a.fileId));
+    const to = a.convertToGoogle ? ({ [MIME.docx]: MIME.doc, [MIME.xlsx]: MIME.sheet }[m.mimeType]) : undefined;
+    if (a.convertToGoogle && !to) throw new JournalError(`Перетворення підтримується для .docx і .xlsx, а цей файл — ${m.mimeType}.`);
+    const c = await d.copy(a.fileId, a.name || `Копія — ${m.name}`, a.folderId || (m.parents || [])[0], to);
+    return { fileId: c.id, name: c.name, url: c.webViewLink, mimeType: c.mimeType };
+  });
+
+  // ---------- Google Таблиці (реєстри) ----------
+  async function sheetFile(fileId) {
+    const d = needDrive();
+    const m = await withAccess(() => d.meta(fileId));
+    if (m.mimeType === MIME.xlsx) throw new JournalError(`«${m.name}» — файл .xlsx. Зробіть його копію Google Таблицею (drive_copy з convertToGoogle=true) і працюйте з копією, або відкрийте його в Google Таблицях і збережіть як Google Таблицю.`);
+    if (m.mimeType !== MIME.sheet) throw new JournalError(`«${m.name}» не є Google Таблицею (${m.mimeType}).`);
+    return { d, m };
+  }
+  const cell = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+  const sheetRows = z.array(z.array(cell));
+  const padTo = (rows, h, w) => Array.from({ length: h }, (_, r) => Array.from({ length: w }, (_, c) => rows?.[r]?.[c] ?? ""));
+
+  tool("sheet_read", {
+    title: "Прочитати таблицю",
+    description: "Читає Google Таблицю (реєстр): назви аркушів і значення клітинок. range у нотації A1, напр. «Аркуш1!A1:H200» або просто назва аркуша. Без range — перелік аркушів і перші 200 рядків першого аркуша.",
+    inputSchema: { fileId: z.string(), range: z.string().optional() },
+    annotations: { ...ro, openWorldHint: true },
+  }, async (a) => {
+    const { d, m } = await sheetFile(a.fileId);
+    const info = await d.sheetInfo(a.fileId);
+    const sheets = (info.sheets || []).map((s) => ({ title: s.properties.title, rows: s.properties.gridProperties?.rowCount, columns: s.properties.gridProperties?.columnCount }));
+    const range = a.range || (sheets[0] ? `'${sheets[0].title.replace(/'/g, "''")}'!A1:Z200` : "A1:Z200");
+    const v = await d.sheetGet(a.fileId, range);
+    return { file: m.name, fileId: a.fileId, url: m.webViewLink, sheets, range: v.range, values: v.values || [] };
+  });
+
+  tool("sheet_update", {
+    title: "Змінити клітинки таблиці",
+    description: "Записує значення в діапазон Google Таблиці (range у нотації A1, напр. «Реєстр!B5:D5»; values — рядки). Формули починаються з «=». mode=preview нічого не записує і показує «було / стане»; mode=write записує після «так» секретаря (confirmed=true). Попередні значення лишаються в історії версій таблиці.",
+    inputSchema: { fileId: z.string(), range: z.string(), values: sheetRows, mode: z.enum(["preview", "write"]), confirmed: z.boolean().optional() },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  }, async (a) => {
+    const { d, m } = await sheetFile(a.fileId);
+    const cur = await d.sheetGet(a.fileId, a.range);
+    const h = a.values.length, w = Math.max(...a.values.map((r) => r.length));
+    const before = padTo(cur.values, h, w);
+    const changes = [];
+    a.values.forEach((row, r) => row.forEach((val, c) => { const was = before[r][c]; const next = val ?? ""; if (String(was) !== String(next)) changes.push({ row: r + 1, column: c + 1, before: was, after: next }); }));
+    if (a.mode === "preview") return { file: m.name, range: cur.range || a.range, changes, written: false };
+    if (a.confirmed !== true) throw new JournalError("Запис лише після «так» секретаря: передайте confirmed=true.");
+    const res = await d.sheetSet(a.fileId, a.range, a.values.map((r) => r.map((x) => x ?? "")));
+    return { file: m.name, url: m.webViewLink, updatedRange: res.updatedRange, updatedCells: res.updatedCells, changes, written: true };
+  });
+
+  tool("sheet_append", {
+    title: "Додати рядки в таблицю",
+    description: "Додає рядки в кінець таблиці на аркуші (range — назва аркуша або діапазон заголовків, напр. «Реєстр!A1:H1»). mode=preview показує, що буде додано; mode=write — після «так» секретаря (confirmed=true).",
+    inputSchema: { fileId: z.string(), range: z.string(), rows: sheetRows.min(1), mode: z.enum(["preview", "write"]), confirmed: z.boolean().optional() },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  }, async (a) => {
+    const { d, m } = await sheetFile(a.fileId);
+    if (a.mode === "preview") return { file: m.name, range: a.range, add: a.rows, written: false };
+    if (a.confirmed !== true) throw new JournalError("Запис лише після «так» секретаря: передайте confirmed=true.");
+    const res = await d.sheetAppend(a.fileId, a.range, a.rows.map((r) => r.map((x) => x ?? "")));
+    return { file: m.name, url: m.webViewLink, updatedRange: res.updates?.updatedRange, updatedRows: res.updates?.updatedRows, written: true };
   });
 
   tool("drive_upload", {
