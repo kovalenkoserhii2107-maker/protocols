@@ -52,7 +52,7 @@ body { min-height:100vh; min-height:100dvh; }
 .who #btn-install { background:#fff; color:#1f3a5f; border:0; border-radius:6px; padding:4px 10px; font-weight:600; }
 main { padding-left:max(12px, env(safe-area-inset-left)); padding-right:max(12px, env(safe-area-inset-right)); padding-bottom:max(16px, env(safe-area-inset-bottom)); }
 @media (min-width:1100px) { main { max-width:1080px; } }
-td, th, .row .t, .row .s, .doc p, .doc li { overflow-wrap:anywhere; }
+td, th, .row .t, .row .s, .doc p, .doc li { overflow-wrap:break-word; }
 .card { overflow-x:auto; }
 .row .chips { flex:0 1 auto; max-width:45%; }
 .hint { display:flex; gap:10px; align-items:center; justify-content:space-between; font-size:14px; }
@@ -64,3 +64,5 @@ td, th, .row .t, .row .s, .doc p, .doc li { overflow-wrap:anywhere; }
   table { font-size:13px; }
 }
 dialog form { position:sticky; bottom:0; padding-top:10px; background:var(--card); }
+[hidden] { display:none !important; }
+td.nw { white-space:nowrap; }

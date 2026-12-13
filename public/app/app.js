@@ -68,7 +68,7 @@ const views = {
     }
     return `
       <div class="card filters" id="filters">
-        <label>Навчальний рік<select name="year"><option value="">усі</option>${years.map((y) => `<option ${f.year === y ? "selected" : ""}>${esc(y)}</option>`).join("")}</select></label>
+        <label>Рік<select name="year"><option value="">усі</option>${years.map((y) => `<option ${f.year === y ? "selected" : ""}>${esc(y)}</option>`).join("")}</select></label>
         <label>Номер<input name="number" inputmode="numeric" placeholder="напр. 5" value="${esc(f.number || "")}"></label>
         <label>Від<input type="date" name="from" value="${esc(f.from || "")}"></label>
         <label>До<input type="date" name="to" value="${esc(f.to || "")}"></label>
@@ -102,11 +102,11 @@ const views = {
         <div class="stat"><b>${drafts}</b><span>протоколів з незаписаними правками</span></div>
         <div class="stat"><b>${open}</b><span>відкритих завдань</span></div>
       </div>
-      <div class="card"><h3>Протоколи за навчальними роками</h3>
+      <div class="card"><h3>Протоколи за роками</h3>
         <table>${[...byYear.entries()].sort().reverse().map(([y, ps]) => {
           const nums = ps.map((p) => p.number); const max = Math.max(...nums);
           const gaps = []; for (let n = 1; n < max; n++) if (!nums.includes(n)) gaps.push(n);
-          return `<tr><td>${esc(y)}</td><td style="width:45%"><div class="bar"><i style="width:${(ps.length / maxN) * 100}%"></i></div></td><td>${ps.length}</td><td class="muted">${gaps.length ? `пропущено № ${gaps.join(", ")}` : "без пропусків"}</td></tr>`;
+          return `<tr><td class="nw">${esc(y)}</td><td style="width:45%"><div class="bar"><i style="width:${(ps.length / maxN) * 100}%"></i></div></td><td>${ps.length}</td><td class="muted">${gaps.length ? `пропущено № ${ranges(gaps)}` : "без пропусків"}</td></tr>`;
         }).join("")}</table>
       </div>`;
   },
@@ -208,6 +208,15 @@ function render() {
 
 function bind() {
   $("#view").querySelectorAll("[data-open]").forEach((b) => (b.onclick = () => openProtocol(b.dataset.open)));
+}
+
+function ranges(nums) {
+  const out = [];
+  for (let i = 0; i < nums.length; i++) {
+    let j = i; while (j + 1 < nums.length && nums[j + 1] === nums[j] + 1) j++;
+    out.push(j > i + 1 ? `${nums[i]}–${nums[j]}` : j === i + 1 ? `${nums[i]}, ${nums[j]}` : `${nums[i]}`); i = j;
+  }
+  return out.join(", ");
 }
 
 function groupBy(list, key) {
