@@ -1,23 +1,223 @@
 {
-  "me": { "email": "demo@example.com", "role": "owner" },
+  "me": {
+    "email": "demo@example.com",
+    "role": "owner"
+  },
   "demo": true,
-  "drive": { "connected": true, "email": "demo@example.com", "scope": "drive", "connectedAt": "2026-12-13T11:59:40Z" },
+  "drive": {
+    "connected": true,
+    "email": "demo@example.com",
+    "scope": "drive",
+    "connectedAt": "2026-12-13T11:59:40Z"
+  },
   "protocols": [
-    { "id": "d1", "year": "2026", "number": 26, "suffix": "", "date": "2026-11-26", "title": "Засідання кафедри", "origin": "imported", "driveUrl": "https://docs.google.com/document/d/demo", "chair": "Завідувач кафедри", "secretary": "Секретар кафедри",
-      "attendees": { "present": ["Член кафедри 1", "Член кафедри 2", "Член кафедри 3", "Член кафедри 4"], "absent": ["Член кафедри 5"] },
+    {
+      "id": "d1",
+      "year": "2026",
+      "number": 26,
+      "suffix": "",
+      "date": "2026-11-26",
+      "title": "Засідання кафедри",
+      "origin": "imported",
+      "driveUrl": "https://docs.google.com/document/d/demo",
+      "chair": "Завідувач кафедри",
+      "secretary": "Секретар кафедри",
+      "attendees": {
+        "present": [
+          "Член кафедри 1",
+          "Член кафедри 2",
+          "Член кафедри 3",
+          "Член кафедри 4"
+        ],
+        "absent": [
+          "Член кафедри 5"
+        ]
+      },
       "items": [
-        { "id": "i1", "title": "Про затвердження плану науково-методичної роботи кафедри на друге півріччя 2026/2027 навчального року та розподіл навантаження між викладачами", "heard": "Інформацію завідувача кафедри про план науково-методичної роботи.", "spoke": "Члени кафедри з пропозиціями щодо строків.", "decided": "Затвердити план з урахуванням пропозицій; відповідальним подати оновлений розподіл до 05.12.2026.", "votes": { "for": 4, "against": 0, "abstained": 0 } },
-        { "id": "i2", "title": "Про підсумки атестації здобувачів", "heard": "Доповідь секретаря кафедри.", "decided": "Взяти до відома." }
-      ] },
-    { "id": "d2", "year": "2026", "number": 25, "suffix": "", "date": "2026-11-12", "title": "Засідання кафедри", "origin": "imported", "dirty": true, "chair": "Завідувач кафедри", "secretary": "Секретар кафедри", "attendees": {}, "items": [ { "id": "i3", "title": "Про проведення відкритих занять", "decided": "Затвердити графік." } ] },
-    { "id": "d3", "year": "2025", "number": 22, "suffix": "", "date": "2025-11-26", "title": "Засідання кафедри", "origin": "created", "chair": "Завідувач кафедри", "secretary": "Секретар кафедри", "attendees": {}, "items": [ { "id": "i4", "title": "Різне", "decided": "Взяти до відома." } ] }
+        {
+          "id": "i1",
+          "title": "Про затвердження плану науково-методичної роботи кафедри на друге півріччя 2026/2027 навчального року та розподіл навантаження між викладачами",
+          "heard": "Інформацію завідувача кафедри про план науково-методичної роботи.",
+          "spoke": "Члени кафедри з пропозиціями щодо строків.",
+          "decided": "Затвердити план з урахуванням пропозицій; відповідальним подати оновлений розподіл до 05.12.2026.",
+          "votes": {
+            "for": 4,
+            "against": 0,
+            "abstained": 0
+          }
+        },
+        {
+          "id": "i2",
+          "title": "Про підсумки атестації здобувачів",
+          "heard": "Доповідь секретаря кафедри.",
+          "decided": "Взяти до відома."
+        }
+      ],
+      "updatedAt": "2026-12-13T12:20:00Z"
+    },
+    {
+      "id": "d2",
+      "year": "2026",
+      "number": 25,
+      "suffix": "",
+      "date": "2026-11-12",
+      "title": "Засідання кафедри",
+      "origin": "imported",
+      "dirty": true,
+      "chair": "Завідувач кафедри",
+      "secretary": "Секретар кафедри",
+      "attendees": {},
+      "items": [
+        {
+          "id": "i3",
+          "title": "Про проведення відкритих занять",
+          "decided": "Затвердити графік."
+        }
+      ],
+      "updatedAt": "2026-12-13T11:10:00Z",
+      "pendingSince": "2026-12-13T11:10:00Z"
+    },
+    {
+      "id": "d3",
+      "year": "2025",
+      "number": 22,
+      "suffix": "",
+      "date": "2025-11-26",
+      "title": "Засідання кафедри",
+      "origin": "created",
+      "chair": "Завідувач кафедри",
+      "secretary": "Секретар кафедри",
+      "attendees": {},
+      "items": [
+        {
+          "id": "i4",
+          "title": "Різне",
+          "decided": "Взяти до відома."
+        }
+      ],
+      "updatedAt": "2025-12-18T09:30:00Z"
+    }
   ],
-  "memos": [ { "id": "m1", "title": "Доповідна про зміни в навантаженні", "date": "2026-11-20", "items": [ { "id": "mi1", "text": "Перерозподіл годин на II семестр", "status": "open", "year": "2026" }, { "id": "mi2", "text": "Заміна керівника практики", "status": "present", "protocolId": "d1" } ] } ],
-  "extracts": [ { "id": "e1", "protocolNumber": 26, "date": "2026-11-26", "item": { "title": "Про затвердження плану" }, "protocolId": "d1" } ],
-  "documents": [ { "id": "doc1", "kind": "memo", "title": "Доповідна про зміни в навантаженні", "date": "2026-11-20", "url": "https://docs.google.com/document/d/demo" } ],
-  "tasks": [ { "id": "t1", "title": "Подати оновлений розподіл навантаження", "details": "За рішенням протоколу № 26", "due": "2026-12-05", "status": "open" }, { "id": "t2", "title": "Підготувати витяг для деканату", "details": "", "status": "done", "result": "надіслано" } ],
-  "people": [ { "id": "p1", "fullName": "Завідувач кафедри", "position": "завідувач", "degree": "д. психол. н.", "roles": ["head"] }, { "id": "p2", "fullName": "Секретар кафедри", "position": "доцент", "roles": ["secretary", "member"] } ],
-  "audit": [ { "at": "2026-12-13T12:20:00Z", "actor": "секретар", "summary": "Записано в Drive: протокол № 26 від 26.11.2026" }, { "at": "2026-12-13T11:10:00Z", "actor": "секретар", "summary": "Додано питання до протоколу № 25 від 12.11.2026" } ],
-  "users": [ { "email": "viewer@example.com", "role": "viewer" } ],
-  "sheets": [ { "name": "Реєстр витягів 2026", "url": "https://docs.google.com/spreadsheets/d/demo", "modifiedTime": "2026-12-12T10:00:00Z" }, { "name": "Реєстр доповідних", "url": "https://docs.google.com/spreadsheets/d/demo2", "modifiedTime": "2026-12-10T10:00:00Z" } ]
+  "memos": [
+    {
+      "id": "m1",
+      "title": "Доповідна про зміни в навантаженні",
+      "date": "2026-11-20",
+      "items": [
+        {
+          "id": "mi1",
+          "text": "Перерозподіл годин на II семестр",
+          "status": "open",
+          "year": "2026"
+        },
+        {
+          "id": "mi2",
+          "text": "Заміна керівника практики",
+          "status": "present",
+          "protocolId": "d1"
+        }
+      ]
+    }
+  ],
+  "extracts": [
+    {
+      "id": "e1",
+      "protocolNumber": 26,
+      "date": "2026-11-26",
+      "item": {
+        "title": "Про затвердження плану"
+      },
+      "protocolId": "d1"
+    }
+  ],
+  "documents": [
+    {
+      "id": "doc1",
+      "kind": "memo",
+      "title": "Доповідна про зміни в навантаженні",
+      "date": "2026-11-20",
+      "url": "https://docs.google.com/document/d/demo"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "title": "Подати оновлений розподіл навантаження",
+      "details": "За рішенням протоколу № 26",
+      "due": "2026-12-05",
+      "status": "open",
+      "protocolId": "d1"
+    },
+    {
+      "id": "t2",
+      "title": "Підготувати витяг для деканату",
+      "details": "",
+      "status": "done",
+      "result": "надіслано"
+    },
+    {
+      "id": "t3",
+      "title": "Оновити графік консультацій",
+      "details": "За рішенням протоколу № 25",
+      "due": "2026-12-20",
+      "status": "open",
+      "protocolId": "d2"
+    }
+  ],
+  "people": [
+    {
+      "id": "p1",
+      "fullName": "Завідувач кафедри",
+      "position": "завідувач",
+      "degree": "д. психол. н.",
+      "roles": [
+        "head"
+      ]
+    },
+    {
+      "id": "p2",
+      "fullName": "Секретар кафедри",
+      "position": "доцент",
+      "roles": [
+        "secretary",
+        "member"
+      ]
+    }
+  ],
+  "audit": [
+    {
+      "at": "2026-12-13T12:20:00Z",
+      "actor": "секретар",
+      "summary": "Записано в Диск",
+      "entity": "protocol",
+      "entityId": "d1",
+      "tool": "protocol_save"
+    },
+    {
+      "at": "2026-12-13T11:10:00Z",
+      "actor": "секретар",
+      "summary": "Додано питання 3",
+      "entity": "protocol",
+      "entityId": "d2",
+      "tool": "protocol_add_item"
+    }
+  ],
+  "users": [
+    {
+      "email": "viewer@example.com",
+      "role": "viewer"
+    }
+  ],
+  "sheets": [
+    {
+      "name": "Реєстр витягів 2026",
+      "url": "https://docs.google.com/spreadsheets/d/demo",
+      "modifiedTime": "2026-12-12T10:00:00Z"
+    },
+    {
+      "name": "Реєстр доповідних",
+      "url": "https://docs.google.com/spreadsheets/d/demo2",
+      "modifiedTime": "2026-12-10T10:00:00Z"
+    }
+  ]
 }

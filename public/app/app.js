@@ -8,12 +8,13 @@ const ORIGIN = { imported: "з Диска", created: "новий", from_extract:
 const ROLE = { head: "голова", secretary: "секретар", member: "член кафедри", speaker: "доповідач", guest: "запрошений" };
 const safeUrl = (u) => (/^https:\/\//.test(String(u || "")) ? u : "");
 
-const state = { data: null, me: null, role: null, tab: "journal", filters: {} };
+const state = { data: null, me: null, role: null, tab: "journal", filters: {}, moreOpen: false, idx: null };
 
 function normalize(data) {
   data.protocols = (data.protocols || []).map((p) => ({ ...p, items: p.items || [] })).sort((a, b) => String(b.date).localeCompare(String(a.date)) || b.number - a.number);
   for (const k of ["memos", "extracts", "documents", "tasks", "people", "audit", "users", "sheets"]) data[k] = data[k] || [];
   data.memos.forEach((m) => (m.items = m.items || []));
+  state.idx = buildIndex(data);
   return data;
 }
 
@@ -46,7 +47,8 @@ function showMain() {
     render();
   };
   const fromHash = new URLSearchParams(location.hash.slice(1));
-  for (const k of ["year", "number", "q"]) if (fromHash.get(k)) state.filters[k] = fromHash.get(k);
+  for (const k of ["year", "q"]) if (fromHash.get(k)) state.filters[k] = fromHash.get(k);
+  if (fromHash.get("number")) state.filters.q = fromHash.get("number");
   render();
 }
 
@@ -54,34 +56,25 @@ function showMain() {
 const views = {
   journal() {
     const d = state.data, f = state.filters;
-    const years = [...new Set(d.protocols.map((p) => p.year))].sort().reverse();
-    let list = d.protocols;
-    if (f.year) list = list.filter((p) => p.year === f.year);
-    if (f.number) list = list.filter((p) => `${p.number}${p.suffix || ""}` === f.number.trim());
-    if (f.from) list = list.filter((p) => p.date >= f.from);
-    if (f.to) list = list.filter((p) => p.date <= f.to);
-    if (f.state === "draft") list = list.filter((p) => p.dirty);
-    if (f.state === "extract") list = list.filter((p) => p.origin === "from_extract");
-    if (f.q) {
-      const q = f.q.toLowerCase();
-      list = list.filter((p) => p.items.some((it) => [it.title, it.heard, it.decided].join(" ").toLowerCase().includes(q)));
-    }
+    const years = [...new Set(d.protocols.map((p) => String(p.year)))].sort().reverse();
+    const count = (fn) => d.protocols.filter(fn).length;
+    const seg = (name, opts) => `<div class="seg" role="group">${opts.map(([v, t, n]) => `<button type="button" data-f="${name}" data-v="${esc(v)}" class="${(f[name] || "") === v ? "on" : ""}">${esc(t)}${n != null ? ` <i>${n}</i>` : ""}</button>`).join("")}</div>`;
+    const active = ["q", "year", "state", "from", "to"].filter((k) => f[k]).length + (f.sort && f.sort !== "date" ? 1 : 0);
     return `
-      <div class="card filters" id="filters">
-        <label>Рік<select name="year"><option value="">усі</option>${years.map((y) => `<option ${f.year === y ? "selected" : ""}>${esc(y)}</option>`).join("")}</select></label>
-        <label>Номер<input name="number" inputmode="numeric" placeholder="напр. 5" value="${esc(f.number || "")}"></label>
-        <label>Від<input type="date" name="from" value="${esc(f.from || "")}"></label>
-        <label>До<input type="date" name="to" value="${esc(f.to || "")}"></label>
-        <label>Стан<select name="state"><option value="">усі</option><option value="draft" ${f.state === "draft" ? "selected" : ""}>є незаписані правки</option><option value="extract" ${f.state === "extract" ? "selected" : ""}>створені з витягу</option></select></label>
-        <label class="wide">Пошук у питаннях<input name="q" type="search" placeholder="напр. навантаження" value="${esc(f.q || "")}"></label>
+      <div class="card fbar" id="filters">
+        <input name="q" type="search" placeholder="Пошук: номер, питання, рішення" value="${esc(f.q || "")}" autocomplete="off">
+        ${years.length > 1 ? seg("year", [["", "Усі роки"], ...years.map((y) => [y, y, count((p) => String(p.year) === y)])]) : ""}
+        ${seg("state", [["", "Усі"], ["dirty", "Правки не записані", count((p) => p.dirty)], ["tasks", "Є доручення", count((p) => (state.idx.tasks.get(p.id) || 0) > 0)], ["nofile", "Без файлу", count((p) => !p.driveUrl && !p.driveFileId)]])}
+        <details id="more" ${state.moreOpen ? "open" : ""}><summary>Ще фільтри і порядок${active ? ` · активних: ${active}` : ""}</summary>
+          <div class="more">
+            <label>Засідання від<input type="date" name="from" value="${esc(f.from || "")}"></label>
+            <label>до<input type="date" name="to" value="${esc(f.to || "")}"></label>
+            <label>Порядок<select name="sort"><option value="date">спершу новіші засідання</option><option value="date-asc" ${f.sort === "date-asc" ? "selected" : ""}>спершу давніші засідання</option><option value="changed" ${f.sort === "changed" ? "selected" : ""}>за останньою зміною</option></select></label>
+            ${active ? `<button type="button" id="reset">Скинути все</button>` : ""}
+          </div>
+        </details>
       </div>
-      <p class="muted">Знайдено: ${list.length}</p>
-      <div class="list">${list.map((p) => `
-        <button class="row" data-open="${esc(p.id)}">
-          <div><div class="t">Протокол ${esc(label(p))}</div>
-          <div class="s">${esc(p.year)} · питань: ${p.items.length}${p.items[0] ? ` · ${esc(p.items[0].title)}${p.items.length > 1 ? "…" : ""}` : ""}</div></div>
-          <div class="chips">${p.dirty ? `<span class="chip warn">правки не записані</span>` : ""}<span class="chip">${esc(ORIGIN[p.origin] || p.origin)}</span>${p.driveUrl ? `<span class="chip ok">у Drive</span>` : ""}</div>
-        </button>`).join("") || `<div class="empty">Нічого не знайдено</div>`}</div>`;
+      <div id="results">${journalResults()}</div>`;
   },
 
   stats() {
@@ -175,6 +168,76 @@ function driveCard() {
     <p class="muted">Підключення Диска: <a href="/connect">сторінка підключення</a>.</p></div>`;
 }
 
+
+// ---------------- Список протоколів ----------------
+const MONTHS = ["січ", "лют", "бер", "кві", "тра", "чер", "лип", "сер", "вер", "жов", "лис", "гру"];
+const WEEKDAYS = ["неділя", "понеділок", "вівторок", "середа", "четвер", "пʼятниця", "субота"];
+const when = (iso) => { if (!iso) return ""; const t = new Date(iso); return `${ua(iso)} о ${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`; };
+const plural = (n, one, few, many) => { const m10 = n % 10, m100 = n % 100; return `${n} ${m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 10 || m100 >= 20) ? few : many}`; };
+
+function buildIndex(d) {
+  const last = new Map(), tasks = new Map(), extracts = new Map();
+  for (const a of d.audit) if (a.entityId && (!last.has(a.entityId) || String(a.at) > String(last.get(a.entityId).at))) last.set(a.entityId, a);
+  for (const t of d.tasks) if (t.protocolId && t.status === "open") tasks.set(t.protocolId, (tasks.get(t.protocolId) || 0) + 1);
+  for (const e of d.extracts) if (e.protocolId) extracts.set(e.protocolId, (extracts.get(e.protocolId) || 0) + 1);
+  return { last, tasks, extracts };
+}
+const lastChange = (p) => state.idx.last.get(p.id) || (p.updatedAt ? { at: p.updatedAt, summary: "" } : null);
+
+function journalResults() {
+  const d = state.data, f = state.filters;
+  let list = d.protocols;
+  if (f.year) list = list.filter((p) => String(p.year) === f.year);
+  if (f.from) list = list.filter((p) => p.date >= f.from);
+  if (f.to) list = list.filter((p) => p.date <= f.to);
+  if (f.state === "dirty") list = list.filter((p) => p.dirty);
+  if (f.state === "tasks") list = list.filter((p) => (state.idx.tasks.get(p.id) || 0) > 0);
+  if (f.state === "nofile") list = list.filter((p) => !p.driveUrl && !p.driveFileId);
+  if (f.q) {
+    const q = f.q.trim().toLowerCase().replace(/^№\s*/, "");
+    list = list.filter((p) => `${p.number}${p.suffix || ""}` === q || ua(p.date).includes(q) || [p.title, p.notes, ...p.items.flatMap((it) => [it.title, it.heard, it.spoke, it.decided])].join(" ").toLowerCase().includes(q));
+  }
+  if (f.sort === "date-asc") list = [...list].reverse();
+  if (f.sort === "changed") list = [...list].sort((a, b) => String(lastChange(b)?.at || "").localeCompare(String(lastChange(a)?.at || "")));
+  if (!list.length) return `<div class="empty">Нічого не знайдено</div>`;
+  const grouped = !f.sort || f.sort === "date" || f.sort === "date-asc";
+  let html = `<p class="muted found">Знайдено: ${plural(list.length, "протокол", "протоколи", "протоколів")}</p>`;
+  let year = null;
+  for (const p of list) {
+    if (grouped && String(p.year) !== year) { year = String(p.year); html += `<h4 class="ygroup">${esc(year)}</h4>`; }
+    html += protocolCard(p);
+  }
+  return html;
+}
+
+function protocolCard(p) {
+  const [y, m, dd] = String(p.date || "").split("-");
+  const wd = p.date ? WEEKDAYS[new Date(`${p.date}T12:00:00`).getDay()] : "";
+  const lc = lastChange(p);
+  const tasks = state.idx.tasks.get(p.id) || 0, ex = state.idx.extracts.get(p.id) || 0;
+  const hasFile = p.driveUrl || p.driveFileId;
+  const chips = [
+    p.dirty ? `<span class="chip warn">правки не записані${p.pendingSince ? ` з ${ua(p.pendingSince)}` : ""}</span>` : "",
+    hasFile ? `<span class="chip ok">у Диску</span>` : `<span class="chip bad">без файлу</span>`,
+    tasks ? `<span class="chip warn">${plural(tasks, "доручення", "доручення", "доручень")}</span>` : "",
+    ex ? `<span class="chip">${plural(ex, "витяг", "витяги", "витягів")}</span>` : "",
+    ["signed", "final", "approved"].includes(p.status) ? `<span class="chip ok">підписано</span>` : "",
+    p.origin === "from_extract" ? `<span class="chip">відновлено з витягу</span>` : p.origin === "created" ? `<span class="chip">створено в журналі</span>` : "",
+  ].join("");
+  const items = p.items.slice(0, 2).map((it) => `<li>${esc(it.title)}</li>`).join("");
+  const present = p.attendees?.present?.length;
+  return `<button class="pcard" data-open="${esc(p.id)}">
+    <div class="pdate"><b>${esc(String(+dd || ""))}</b><span>${esc(MONTHS[+m - 1] || "")}</span><span>${esc(y || "")}</span></div>
+    <div class="pbody">
+      <div class="ptitle">Протокол № ${esc(p.number)}${esc(p.suffix || "")} <span class="muted">· ${esc(wd)}</span></div>
+      <div class="psub">${plural(p.items.length, "питання", "питання", "питань")}${present ? ` · присутні ${present}` : ""}</div>
+      ${items ? `<ol class="pitems">${items}</ol>${p.items.length > 2 ? `<div class="psub">і ще ${p.items.length - 2}</div>` : ""}` : ""}
+      ${lc ? `<div class="pchange">Змінено ${esc(when(lc.at))}${lc.summary ? `: ${esc(lc.summary)}` : ""}</div>` : ""}
+      <div class="chips">${chips}</div>
+    </div>
+  </button>`;
+}
+
 // ---------------- Перегляд протоколу ----------------
 function openProtocol(id) {
   const p = state.data.protocols.find((x) => x.id === id);
@@ -196,13 +259,16 @@ function openProtocol(id) {
 function render() {
   $("#view").innerHTML = views[state.tab]();
   const filters = $("#filters");
-  if (filters) filters.oninput = (e) => {
-    state.filters[e.target.name] = e.target.value;
-    const keep = { ...state.filters };
-    $("#view").innerHTML = views.journal();
-    const el = $(`#filters [name="${e.target.name}"]`); el?.focus(); if (el?.setSelectionRange && el.type !== "date" && el.type !== "number") el.setSelectionRange(el.value.length, el.value.length);
-    state.filters = keep; bind();
-  };
+  if (filters) {
+    const refresh = () => { $("#results").innerHTML = journalResults(); bind(); };
+    filters.oninput = (e) => { if (!e.target.name) return; state.filters[e.target.name] = e.target.value; e.target.name === "q" ? refresh() : render(); };
+    filters.onclick = (e) => {
+      const b = e.target.closest("button[data-f]");
+      if (b) { state.filters[b.dataset.f] = b.dataset.v; render(); return; }
+      if (e.target.id === "reset") { state.filters = {}; render(); }
+    };
+    $("#more").ontoggle = () => (state.moreOpen = $("#more").open);
+  }
   bind();
 }
 
