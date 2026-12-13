@@ -91,6 +91,6 @@ td.nw { white-space:nowrap; }
 .pbody { flex:1; min-width:0; display:flex; flex-direction:column; gap:4px; }
 .ptitle { font-weight:600; }
 .psub { font-size:13px; color:var(--muted); }
-.pitems { margin:0; padding-left:18px; font-size:14px; } .pitems li { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.pitems { margin:0; padding:0; list-style:none; font-size:14px; } .pitems li { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .pchange { font-size:13px; color:var(--muted); border-left:3px solid var(--line); padding-left:8px; }
 .pbody .chips { justify-content:flex-start; }

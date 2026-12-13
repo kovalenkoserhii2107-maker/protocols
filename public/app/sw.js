@@ -1,6 +1,6 @@
 // Робить журнал застосунком: оболонка інтерфейсу працює швидко й відкривається без мережі.
 // Дані (/api/) ніколи не кешуються: завжди свіжі з сервера і лише після входу.
-const VERSION = "kp-app-3";
+const VERSION = "kp-app-4";
 const SHELL = ["/app/", "/app/app.js", "/app/styles.css", "/app/manifest.webmanifest", "/app/icons/icon-192.png", "/app/icons/icon-512.png", "/app/icons/favicon-32.png"];
 
 self.addEventListener("install", (e) => {
