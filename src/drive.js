@@ -64,6 +64,33 @@ export function createDrive({ clientId, clientSecret, getRefreshToken } = {}) {
       });
       return res.json();
     },
+    // Пошук по всьому Диску секретаря (повний доступ drive): за назвою, текстом, папкою, типом.
+    async search({ name, fullText, folderId, mimeType, pageToken } = {}) {
+      const esc = (v) => String(v).replace(/['\\]/g, "");
+      const q = ["trashed = false"];
+      if (name) q.push(`name contains '${esc(name)}'`);
+      if (fullText) q.push(`fullText contains '${esc(fullText)}'`);
+      if (folderId) q.push(`'${esc(folderId)}' in parents`);
+      if (mimeType) q.push(`mimeType = '${esc(mimeType)}'`);
+      const url = `${API}/files?` + new URLSearchParams({
+        q: q.join(" and "), fields: `nextPageToken,files(${fields})`, pageSize: "100",
+        orderBy: "modifiedTime desc", supportsAllDrives: "true", includeItemsFromAllDrives: "true",
+        ...(pageToken ? { pageToken } : {}),
+      });
+      return (await call(url)).json();
+    },
+    // Google Doc як .docx (для точкових правок тим самим кодом, що й для .docx).
+    async exportDocx(fileId) {
+      return Buffer.from(await (await call(`${API}/files/${encodeURIComponent(fileId)}/export?mimeType=${encodeURIComponent(MIME.docx)}`)).arrayBuffer());
+    },
+    // Перейменувати або перемістити файл. Нічого не видаляє.
+    async updateMeta(fileId, { name, addParent, removeParent } = {}) {
+      const qs = new URLSearchParams({ fields, supportsAllDrives: "true", ...(addParent ? { addParents: addParent } : {}), ...(removeParent ? { removeParents: removeParent } : {}) });
+      const res = await call(`${API}/files/${encodeURIComponent(fileId)}?${qs}`, {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(name ? { name } : {}),
+      });
+      return res.json();
+    },
     async meta(fileId) {
       return (await call(`${API}/files/${encodeURIComponent(fileId)}?fields=${fields}&supportsAllDrives=true`)).json();
     },
@@ -88,9 +115,9 @@ export function createDrive({ clientId, clientSecret, getRefreshToken } = {}) {
       return Buffer.from(await (await call(`${API}/files/${encodeURIComponent(fileId)}?alt=media&supportsAllDrives=true`)).arrayBuffer());
     },
     // Копія файлу в тій самій папці (для пробного запису).
-    async copy(fileId, name) {
+    async copy(fileId, name, parentId) {
       const res = await call(`${API}/files/${encodeURIComponent(fileId)}/copy?supportsAllDrives=true&fields=${fields}`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, ...(parentId ? { parents: [parentId] } : {}) }),
       });
       return res.json();
     },

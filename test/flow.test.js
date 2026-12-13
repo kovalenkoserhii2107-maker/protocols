@@ -201,3 +201,52 @@ test("мітки навчального року переходять на ка�
   assert.equal(d.year, "2024/2025");
   assert.deepEqual(await j.migrateYearLabels(), { changed: [], skipped: [] });
 });
+
+test("прямі правки будь-якого документа: пошук, прев'ю, пробна копія, запис; нічого не видаляється", async () => {
+  const { Document, Packer, Paragraph, TextRun } = await import("docx");
+  const mkDoc = async (lines) => Packer.toBuffer(new Document({ sections: [{ children: lines.map((t) => new Paragraph({ children: [new TextRun(t)] })) }] }));
+  const drive = fakeDrive();
+  const files = drive.files;
+  let n = 100;
+  Object.assign(drive, {
+    async meta(id) { const f = files.get(id); if (!f) { const e = new Error("Drive 404"); e.status = 404; throw e; } return { id, name: f.name, mimeType: f.mimeType === "docx" ? "application/vnd.openxmlformats-officedocument.wordprocessingml.document" : f.mimeType, webViewLink: f.webViewLink, parents: f.parents || ["root"] }; },
+    async download(id) { return files.get(id).buffer; },
+    async exportDocx(id) { return files.get(id).buffer; },
+    async createFolder(name) { const id = `fold${++n}`; files.set(id, { id, name, mimeType: "application/vnd.google-apps.folder", buffer: Buffer.alloc(0), revisions: [] }); return { id, name }; },
+    async copy(id, name, parent) { const src = files.get(id); const cid = `c${++n}`; files.set(cid, { ...src, id: cid, name, parents: [parent], revisions: [] }); return { id: cid, name, webViewLink: `https://drive.example/${cid}` }; },
+    async search({ name }) { return { files: [...files.values()].filter((f) => !name || f.name.includes(name)).map(({ buffer, revisions, ...f }) => f) }; },
+    async updateMeta(id, { name, addParent }) { const f = files.get(id); if (name) f.name = name; if (addParent) f.parents = [addParent]; return f; },
+  });
+  const { call } = await connect(drive);
+  await call("settings_update", { driveFolderId: "root" });
+  const buf = await mkDoc(["ПРОТОКОЛ № 20", "Присутні: Петренко О.", "УХВАЛИЛИ: затвердити плян."]);
+  files.set("x1", { id: "x1", name: "Протокол 20 (копія)", mimeType: "docx", webViewLink: "https://drive.example/x1", buffer: buf, revisions: [] });
+  files.set("g1", { id: "g1", name: "Протокол 21", mimeType: "application/vnd.google-apps.document", webViewLink: "https://drive.example/g1", buffer: buf, revisions: [] });
+
+  const found = await call("drive_search", { name: "Протокол 20" });
+  assert.equal(found.files[0].id, "x1");
+  const paras = await call("doc_paragraphs", { fileId: "x1" });
+  assert.equal(paras.paragraphs[2].text, "УХВАЛИЛИ: затвердити плян.");
+  const ops = [{ replaceIn: 2, from: "плян", to: "план", anchor: "УХВАЛИЛИ" }];
+  const pre = await call("doc_edit", { fileId: "x1", ops, mode: "preview" });
+  assert.equal(pre.changes[0].text, "УХВАЛИЛИ: затвердити план.");
+  assert.equal(files.get("x1").revisions.length, 0);
+  assert.match((await call("doc_edit", { fileId: "x1", ops, mode: "write", confirmed: true })).error, /пробна копія/);
+  assert.match((await call("doc_edit", { fileId: "x1", ops, mode: "test_copy" })).error, /confirmed/);
+  const t = await call("doc_edit", { fileId: "x1", ops, mode: "test_copy", confirmed: true });
+  assert.equal(files.get("x1").revisions.length, 0, "оригінал не змінено");
+  assert.match(files.get(t.testCopy.fileId).name, /^ТЕСТ — /);
+  const w = await call("doc_edit", { fileId: "x1", ops, mode: "write", confirmed: true });
+  assert.equal(w.written, true);
+  assert.equal(files.get("x1").revisions.length, 1, "попередня редакція в історії");
+  assert.match((await drive.readText("x1")).text, /затвердити план\./);
+  assert.match((await drive.readText("x1")).text, /Присутні: Петренко О\./);
+
+  const g = await call("doc_paragraphs", { fileId: "g1" });
+  assert.equal(g.format, "Google Docs");
+  assert.ok(g.note);
+  assert.match((await call("doc_paragraphs", { fileId: "nope" })).error, /не бачить/);
+  const mv = await call("drive_file_update", { fileId: "g1", name: "Протокол 21 2026", confirmed: true });
+  assert.equal(mv.name, "Протокол 21 2026");
+  assert.ok(files.has("x1") && files.has("g1"), "файли не видалено");
+});
