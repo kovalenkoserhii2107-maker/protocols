@@ -34,7 +34,11 @@ export function createDrive({ clientId, clientSecret, getRefreshToken } = {}) {
   async function call(url, init = {}) {
     const token = await accessToken();
     const res = await fetch(url, { ...init, headers: { Authorization: `Bearer ${token}`, ...(init.headers || {}) } });
-    if (!res.ok) throw new Error(`Drive ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    if (!res.ok) {
+      const err = new Error(`Drive ${res.status}: ${(await res.text()).slice(0, 300)}`);
+      err.status = res.status;
+      throw err;
+    }
     return res;
   }
   const fields = "id,name,mimeType,modifiedTime,webViewLink,parents,size";

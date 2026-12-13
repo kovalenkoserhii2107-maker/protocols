@@ -64,8 +64,16 @@ export function buildServer({ store, drive, actor }) {
   const tool = (name, cfg, fn) => server.registerTool(name, cfg, async (args) => {
     migrated ??= j.migrateYearLabels().catch(() => { migrated = undefined; });
     await migrated;
-    try { return ok(await fn(args ?? {})); } catch (e) { return fail(e); }
+    try { return ok(await fn(args ?? {})); } catch (e) {
+      // Помилки Drive пишемо в журнал функцій Vercel (без токенів), інакше їх не видно.
+      if (e?.status) console.error(`tool ${name}: Drive ${e.status}`, args?.fileId || args?.protocolId || args?.id || "");
+      return fail(e);
+    }
   });
+  // drive.file: журнал бачить лише файли, які створив сам або які секретар вибрала на сторінці підключення.
+  // Файл, створений конектором Google Drive у Claude чи вручну, для журналу не існує — Drive відповідає 404.
+  const NO_ACCESS = "Журнал не має доступу до цього файлу (Drive 404). Так буває, коли файл створено не журналом, а конектором Google Drive у Claude або вручну: журнал бачить лише свої файли і ті, що секретар вибрала на сторінці підключення Диска. Що зробити: 1) секретар відкриває сторінку підключення (protocols-murex.vercel.app/connect), входить через Google і в кроці «Протоколи, витяги, доповідні» вибирає ці файли — тоді журнал зможе їх читати й правити, нових копій не буде; або 2) Claude читає файл своїм конектором і передає його в drive_upload як base64 .docx, а потім protocol_update ставить новий driveFileId (з'явиться ще одна копія). Не створюй копії протоколів своїм конектором, якщо їх потім треба правити через журнал.";
+  const withAccess = async (fn) => { try { return await fn(); } catch (e) { if (e?.status === 404) throw new JournalError(NO_ACCESS); throw e; } };
   const needDrive = () => { if (!drive) throw new JournalError("Google Drive ще не підключено до сервера (див. README, «Доступ до Drive»)."); return drive; };
 
   // ---------- Журнал: читання ----------
@@ -249,7 +257,7 @@ export function buildServer({ store, drive, actor }) {
     const d = needDrive();
     const p = await j.get(pickRef(a));
     if (!p.driveFileId) throw new JournalError("У протоколу немає файлу в Drive.");
-    const meta = await d.meta(p.driveFileId);
+    const meta = await withAccess(() => d.meta(p.driveFileId));
     if (meta.mimeType !== MIME.docx) throw new JournalError(`Файл протоколу у форматі ${meta.mimeType === MIME.doc ? "Google Docs" : meta.mimeType}. Точкові правки поки працюють лише з .docx.`);
     return { d, p, meta, buffer: await d.download(p.driveFileId) };
   }
@@ -420,7 +428,7 @@ export function buildServer({ store, drive, actor }) {
     inputSchema: { fileId: z.string() },
     annotations: { ...ro, openWorldHint: true },
   }, async (a) => {
-    const { file, text } = await needDrive().readText(a.fileId);
+    const { file, text } = await withAccess(() => needDrive().readText(a.fileId));
     return { file: { id: file.id, name: file.name, url: file.webViewLink, modified: file.modifiedTime }, text: text.length > 60000 ? text.slice(0, 60000) + "\n…(обрізано)" : text };
   });
 
